@@ -39,6 +39,10 @@ TOOLS = {
     "wechat_send_contact_card": {"contact_id"},
     "wechat_add_friend_from_card": {"message_id", "message"},
     "wechat_send_music_card": {"url", "title", "singer"},
+    "wechat_save_favorite_note": {"text", "include_quote"},
+    "wechat_get_favorite_note": {"favorite_id"},
+    "wechat_publish_moment": {"text", "include_quote"},
+    "wechat_delete_moment": {"moment_id"},
 }
 
 
@@ -61,8 +65,13 @@ def test_real_astrbot_registry_exposes_scoped_tools():
         assert signature.return_annotation is str
     label_ids = registered["wechat_set_contact_labels"].parameters["properties"]["label_ids"]
     assert label_ids["type"] == "array" and label_ids["items"] == {"type": "number"}
+    publish_schema = registered["wechat_publish_moment"].parameters
+    assert publish_schema["properties"]["include_quote"]["type"] == "boolean"
+    publish_params = inspect.signature(plugin.wechat_publish_moment).parameters
+    assert publish_params["include_quote"].default is False
     assert llm_tools.get_func("loop_breaker") is None
     assert llm_tools.get_func("wechat_exit_chat") is None
+    assert llm_tools.get_func("publish_moment") is None
 
 
 @pytest.mark.parametrize(
@@ -151,6 +160,7 @@ async def test_group_subsessions_cannot_expand_history_scope(serve, tmp_path, un
         ("contact_card_context_ttl_seconds", 301),
         ("enable_wechat_actions", "yes"),
         ("wechat_action_admins", "all"),
+        ("moments_cron_job_ids", "all"),
         ("wechat_action_admins", [None]),
         ("admin_token_file", 42),
     ],

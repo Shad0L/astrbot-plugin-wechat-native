@@ -6,9 +6,29 @@ from dataclasses import dataclass
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import Platform
+from astrbot.core.agent.tool import ToolSet
 
 from .event import WeChatNativeEvent, session_id, session_target
-from .native_client import NativeAPIError
+from .native_client import NativeAPIError, SendError
+
+try:
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+except ImportError:
+    from astrbot.core.cron.events import CronMessageEvent
+
+    def _cron_job_id(event):
+        if isinstance(event, CronMessageEvent):
+            job = event.get_extra("cron_job")
+            if isinstance(job, dict) and job.get("type") == "active_agent":
+                return job.get("id")
+        return None
+else:
+
+    def _cron_job_id(event):
+        if isinstance(event, AgentWakeupEvent) and event.source == "cron":
+            return event.source_id
+        return None
+
 
 TOOL_RESULT_MAX_BYTES = 16 * 1024
 
@@ -60,6 +80,12 @@ class ToolError(Exception):
     def __init__(self, status, reason="business_state"):
         self.status = status
         self.reason = reason
+
+
+def hide_tools(req, names):
+    """Filter this request without mutating AstrBot's shared tools."""
+    tools = [tool for tool in req.func_tool.tools if tool.name not in names]
+    req.func_tool = ToolSet(tools) if tools else None
 
 
 def result(action, status, **fields):
@@ -232,6 +258,50 @@ def is_native_event(event):
     ) or _is_owned_reloaded_native_event(event, adapter, WeChatNativeAdapter)
 
 
+def scheduled_moment_context(event):
+    from .adapter import WeChatNativeAdapter
+
+    job_id = _cron_job_id(event)
+    if not isinstance(job_id, str) or not job_id or not event.is_admin():
+        raise ToolError("permission_denied")
+    if not event.is_private_chat() or event.session.platform_id != event.get_platform_id():
+        raise ToolError("permission_denied")
+    adapter = event.context_obj.get_platform_inst(event.session.platform_id)
+    if not isinstance(adapter, WeChatNativeAdapter):
+        raise ToolError("permission_denied")
+    cfg = adapter.native_config
+    if job_id not in cfg.moments_cron_job_ids or adapter.client.account_id != cfg.account_id:
+        raise ToolError("permission_denied")
+    try:
+        thread = session_target(event.session.session_id, cfg.account_id)
+    except (ValueError, TypeError, AttributeError):
+        raise ToolError("permission_denied") from None
+    if (
+        event.session.session_id != session_id(cfg.account_id, thread)
+        or thread.endswith(("@chatroom", "@im.chatroom"))
+        or not cfg.enable_private_reply
+        or (cfg.allowed_users and thread not in cfg.allowed_users)
+    ):
+        raise ToolError("permission_denied")
+    if (
+        adapter.stopped
+        or adapter._state_closed
+        or adapter.client.closed
+        or event.is_stopped()
+        or not adapter.state.server_id
+    ):
+        raise ToolError("not_available")
+    if adapter.loop_guard.blocked(thread):
+        raise ToolError("not_available", "loop_cooldown")
+    run_id = event.message_obj.message_id
+    if not isinstance(run_id, str) or not run_id:
+        raise ToolError("permission_denied")
+    ctx = ToolContext(
+        event, adapter, cfg.account_id, thread, event.get_sender_id(), f"cron:{run_id}"
+    )
+    return ctx, job_id
+
+
 def context(
     event,
     *,
@@ -337,6 +407,76 @@ def context(
     elif not cfg.enable_private_reply or (cfg.allowed_users and sender not in cfg.allowed_users):
         raise ToolError("permission_denied")
     return ToolContext(event, adapter, cfg.account_id, thread, sender, raw["id"])
+
+
+async def submit_or_recover_send(ctx, key, previous, *, submit, is_conflict):
+    """Caller holds the loop gate and send lock and has validated any new submission."""
+    adapter = ctx.adapter
+    store = adapter.state
+    if previous is None:
+        store.begin_send(key, ctx.message_id, ctx.thread)
+    send_id = previous["send_id"] if previous else None
+    try:
+        if previous is None:
+            receipt = await submit()
+        else:
+            receipt = await adapter.client.send_intent_receipt(ctx.thread, key, send_id)
+    except SendError as error:
+        status = "failed" if error.state in {"failed", "cancelled"} else "needs_review"
+        store.finish_send(key, status, error.send_id)
+        return status
+    except NativeAPIError as error:
+        if previous or is_conflict(error):
+            store.finish_send(key, "needs_review", send_id)
+            return "needs_review"
+        store.finish_send(key, "failed", None)
+        raise
+    store.finish_send(key, "accepted", receipt["id"])
+    store.mark_message(ctx.message_id, "replied")
+    adapter.loop_guard.outgoing(ctx.thread, key, "", trigger=ctx.message_id)
+    return "accepted"
+
+
+async def find_quoted_message(ctx, reference, *, limit, accept=None, max_id_length=None):
+    """Resolve a validated quote in this chat and recheck the original after lookup."""
+    server_id, sender, kind = reference["serverId"], reference["senderId"], reference["type"]
+    app_type = reference.get("appMessageType")
+    client = ctx.adapter.client
+
+    def matches(item):
+        return (
+            isinstance(item, dict)
+            and item.get("accountId") == ctx.account
+            and item.get("threadId") == ctx.thread
+            and item.get("serverId") == server_id
+            and item.get("senderId") == sender
+            and item.get("type") == kind
+            and (app_type is None or item.get("appMessageType") == app_type)
+            and item.get("recall") is None
+            and item.get("deleted") is not True
+            and (accept is None or accept(item))
+        )
+
+    message_id = ctx.adapter.state.find_message_id(ctx.thread, server_id)
+    if message_id is None:
+        items = (await client.messages(ctx.thread, limit=limit)).get("items")
+        if not isinstance(items, list) or len(items) > limit:
+            return None
+        candidates = [item.get("id") for item in items if matches(item)]
+        if len(candidates) != 1:
+            return None
+        message_id = candidates[0]
+    if (
+        not isinstance(message_id, str)
+        or not message_id
+        or message_id == ctx.message_id
+        or (max_id_length is not None and len(message_id) > max_id_length)
+    ):
+        return None
+    original = await client.message(message_id)
+    if not matches(original) or original.get("id") != message_id:
+        return None
+    return original
 
 
 def identity(item, ctx):

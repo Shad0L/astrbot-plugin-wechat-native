@@ -53,6 +53,7 @@ DEFAULT_CONFIG = {
     "enable_group_summary": False,
     "enable_history_tools": False,
     "enable_wechat_actions": False,
+    "moments_cron_job_ids": [],
     "enable_friend_requests": False,
     "enable_contact_cards": True,
     "enable_music_cards": False,
@@ -94,11 +95,17 @@ CONFIG_METADATA = {
     },
     "enable_wechat_actions": {
         "type": "bool",
-        "description": "启用当前群管理与消息撤回",
+        "description": "启用群管理、消息撤回与收藏笔记",
         "hint": (
             "群管理需要管理 Token。修改群名、群备注、通讯录状态、群公告和撤回需要管理员白名单；"
             "Native v4.1.0 起还可用 /群邀请二维码 获取当前群二维码。"
+            "Native v4.5.0 起，AstrBot 管理员可在私聊保存和取回收藏笔记。"
         ),
+    },
+    "moments_cron_job_ids": {
+        "type": "list",
+        "description": "允许公开发布朋友圈的定时任务 ID",
+        "hint": "填写 AstrBot 未来任务 ID，投递地须为此机器人的管理员私聊。空列表关闭定时发布。",
     },
     "wechat_action_admins": {
         "type": "list",
@@ -110,7 +117,7 @@ CONFIG_METADATA = {
     },
     "admin_token_file": {
         "type": "string",
-        "description": "扫码登录、群管理与好友管理 admin Token 文件路径",
+        "description": "扫码登录、群管理、好友管理与收藏笔记 admin Token 文件路径",
         "hint": (
             "默认 /run/secrets/wechat-admin-token；"
             "将宿主机 admin-token 文件只读挂载到此容器内路径，"
@@ -285,6 +292,7 @@ class NativeConfig:
     enable_group_summary: bool = False
     enable_history_tools: bool = False
     enable_wechat_actions: bool = False
+    moments_cron_job_ids: frozenset[str] = frozenset()
     enable_friend_requests: bool = False
     enable_contact_cards: bool = True
     enable_music_cards: bool = False
@@ -353,7 +361,12 @@ class NativeConfig:
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ValueError(f"{key} 必须是 1–{maximum} 的整数")
         lists = {}
-        for key in ("allowed_users", "allowed_groups", "wechat_action_admins"):
+        for key in (
+            "allowed_users",
+            "allowed_groups",
+            "wechat_action_admins",
+            "moments_cron_job_ids",
+        ):
             value = data.get(key, [])
             if not isinstance(value, list) or any(not isinstance(x, str) or not x for x in value):
                 raise ValueError(f"{key} 必须是非空字符串的列表")

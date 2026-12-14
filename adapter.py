@@ -40,6 +40,7 @@ from .config import (
 )
 from .contact_card_tools import CARD_TYPES, ContactCards, card_summary
 from .event import (
+    SenderNames,
     WeChatNativeEvent,
     convert_message,
     has_real_mention,
@@ -88,6 +89,13 @@ RED_PACKET_TEMPLATES = (
     "抢到了来报个喜，没抢到来跟{nickname}击个掌！✋",
     "{nickname}把好运摇匀啦，来看看谁先抽到！🧧",
 )
+
+
+@dataclass(frozen=True)
+class FavoriteNoteAttachment:
+    filename: str
+    content_type: str
+    data: bytes = field(repr=False)
 
 
 @dataclass
@@ -176,6 +184,7 @@ class WeChatNativeAdapter(Platform):
         self._send_tasks = set()
         self._media_tasks = set()
         self._media_semaphore = asyncio.Semaphore(MAX_CONCURRENT_MEDIA_TASKS)
+        self._sender_names = SenderNames()
         self._recent_group_images = OrderedDict()
         self._recent_group_pdfs = OrderedDict()
         self._recent_group_voices = OrderedDict()
@@ -972,6 +981,7 @@ class WeChatNativeAdapter(Platform):
                         voice_bytes=voice_bytes,
                         sticker=is_sticker,
                     )
+                    enriched.sender = wrapped.message_obj.sender
                     event = WeChatNativeEvent(enriched, self)
                 event.set_extra("wechat_native_media_kind", media_kind)
                 if is_pdf:
@@ -1346,6 +1356,16 @@ class WeChatNativeAdapter(Platform):
             )
         if fresh and cacheable and not is_summary_command(converted.message_str):
             self.summary_cache.add(raw)
+        if fresh and eligible and converted.sender.user_id != self.bot_self_id:
+            converted.sender.nickname = await self._sender_names.resolve(
+                self.client, self.native_config.account_id, thread, converted.sender.user_id
+            )
+            if (
+                self.stopped
+                or self._state_closed
+                or self.state.message_status(message_id) != "queued"
+            ):
+                return
         if fresh and kind == "text":
             wrapped = WeChatNativeEvent(converted, self)
             await self._expand_group_forwarded_quote(raw, wrapped)
@@ -1526,6 +1546,7 @@ class WeChatNativeAdapter(Platform):
         red_packet: bool = False,
         sticker=None,
         sticker_key=None,
+        favorite_attachment: tuple[str, str, bytes] | None = None,
     ) -> bool:
         if self.stopped:
             raise RuntimeError("WeChat Native 已停止")
@@ -1542,6 +1563,8 @@ class WeChatNativeAdapter(Platform):
                     parts, mentions, reply_id = serialize_chain(
                         chain, group=thread.endswith("@chatroom")
                     )
+                    if favorite_attachment is not None:
+                        parts.append(FavoriteNoteAttachment(*favorite_attachment))
                 if not parts:
                     return False
                 for part in parts:
@@ -1768,6 +1791,8 @@ class WeChatNativeAdapter(Platform):
                     if not isinstance(part, str) and sticker is None:
                         if isinstance(part, Music):
                             card = music_component_card(part)
+                        elif isinstance(part, FavoriteNoteAttachment):
+                            data, content_type = part.data, part.content_type
                         elif isinstance(part, Video):
                             data, content_type = await self.client.load_outgoing_video(part)
                         elif isinstance(part, Record):
@@ -1826,6 +1851,16 @@ class WeChatNativeAdapter(Platform):
                             )
                         elif isinstance(part, Music):
                             receipt = await self.client.send_music_card(thread, card, key)
+                        elif isinstance(part, FavoriteNoteAttachment):
+                            receipt = await self.client.send_favorite_attachment(
+                                thread,
+                                data,
+                                content_type,
+                                part.filename,
+                                key,
+                                record_job=lambda job_id: self.state.record_send_id(key, job_id),
+                                before_send=check_current_source,
+                            )
                         elif isinstance(part, Video):
                             receipt = await self.client.send_video(
                                 thread,
