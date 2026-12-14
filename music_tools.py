@@ -70,19 +70,25 @@ def _optional_url(value, *, public=False):
     return value
 
 
-def music_component_card(component):
+def music_component_card(component, *, native_version):
     """Build a Native `kind: music` body from an AstrBot Music component.
 
     Lets other plugins, such as song-request plugins, send a music card by
     putting a Music component in the reply chain.
     """
+    if native_version is not None and native_version < MIN_NATIVE_VERSION:
+        raise ValueError("发送音乐卡片需要 Native v4.2.0 或更高版本。")
     url = _optional_url(component.url) or _optional_url(component.audio)
-    title = component.title.strip() if isinstance(component.title, str) else ""
+    try:
+        title = _text(component.title or "", 300)
+        singer = _text(component.content or "", 240)
+    except ToolError:
+        raise ValueError("音乐卡片的歌名或歌手过长或包含控制字符") from None
     if not url or not title:
         raise ValueError("音乐卡片需要歌名和 http(s) 歌曲链接")
-    card = {"url": url, "title": title[:100]}
-    if isinstance(component.content, str) and component.content.strip():
-        card["singer"] = component.content.strip()[:80]
+    card = {"url": url, "title": title}
+    if singer:
+        card["singer"] = singer
     if data_url := _optional_url(component.audio):
         card["dataUrl"] = data_url
     if cover_url := _optional_url(component.image, public=True):

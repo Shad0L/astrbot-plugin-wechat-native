@@ -278,11 +278,28 @@ async def test_music_component_leaves_out_unusable_optional_addresses(serve, tmp
         await adapter.terminate()
 
 
+async def test_older_native_rejects_music_before_sending_text(serve, tmp_path):
+    raw = message(body="点歌 晴天")
+    adapter, queue, _, posts = await make_adapter(serve, tmp_path, raw, enable_music_cards=True)
+    try:
+        await adapter.process_native_event(native_event(raw))
+        event = queue.get_nowait()
+        adapter.client.native_version = (4, 1, 0)
+        with pytest.raises(ValueError, match="v4.2.0"):
+            await event.send(MessageChain([Plain("为你点播"), music_component()]))
+        assert posts == []
+    finally:
+        await adapter.terminate()
+
+
 @pytest.mark.parametrize(
     ("options", "fields", "error"),
     [
         ({}, {}, "未启用微信音乐卡片发送"),
         ({"enable_music_cards": True}, {"title": " "}, "需要歌名"),
+        ({"enable_music_cards": True}, {"title": "🎵" * 76}, "歌名或歌手"),
+        ({"enable_music_cards": True}, {"content": "歌手\n名字"}, "歌名或歌手"),
+        ({"enable_music_cards": True}, {"content": "🎵" * 61}, "歌名或歌手"),
         ({"enable_music_cards": True}, {"url": "ftp://x", "audio": ""}, "需要歌名"),
     ],
 )

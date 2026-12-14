@@ -1567,12 +1567,15 @@ class WeChatNativeAdapter(Platform):
                         parts.append(FavoriteNoteAttachment(*favorite_attachment))
                 if not parts:
                     return False
-                for part in parts:
+                music_cards = {}
+                for index, part in enumerate(parts):
                     # Reject the whole chain before any part is sent.
                     if isinstance(part, Music):
                         if not self.native_config.enable_music_cards:
                             raise ValueError("未启用微信音乐卡片发送")
-                        music_component_card(part)
+                        music_cards[index] = music_component_card(
+                            part, native_version=self.client.native_version
+                        )
                 has_text = any(isinstance(part, str) for part in parts)
                 if (
                     source
@@ -1790,7 +1793,7 @@ class WeChatNativeAdapter(Platform):
                     # No later component is attempted after a failure or unknown outcome.
                     if not isinstance(part, str) and sticker is None:
                         if isinstance(part, Music):
-                            card = music_component_card(part)
+                            card = music_cards[index]
                         elif isinstance(part, FavoriteNoteAttachment):
                             data, content_type = part.data, part.content_type
                         elif isinstance(part, Video):
