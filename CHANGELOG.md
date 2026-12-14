@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.14 — 2026-12-14
+
+- Fix #39. Quoting a reply now shows its embedded text when Native marks the nested quote (49/57) as unsupported. Missing or blank text still shows the original placeholder.
+
 ## 0.4.13 — 2026-12-12
 
 - Fix #38. AstrBot plugins calling `get_sender_name()` now receive the sender's WeChat nickname in private chats or their group display name in group chats. The WeChat ID remains the fallback when no name is available.

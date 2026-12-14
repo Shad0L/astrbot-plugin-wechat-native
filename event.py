@@ -326,6 +326,14 @@ def convert_message(
             quoted_text = "引用消息已撤回"
         elif state == "unsupported":
             quoted_text = "不支持此引用消息的内容"
+            embedded_text = quote.get("embeddedText")
+            if (
+                quote.get("type") == 49
+                and quote.get("appMessageType") == 57
+                and isinstance(embedded_text, str)
+                and embedded_text.strip()
+            ):
+                quoted_text = embedded_text[:16384]
         elif state == "embedded":
             card_text = (
                 private_contact_card_text(thread, quote.get("embeddedSummary"))
