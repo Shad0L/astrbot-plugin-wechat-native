@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.15 — 2026-12-15
+
+- Merge #37. Other AstrBot plugins can now send Music components as native WeChat music cards. Invalid cards are rejected before submission.
+
 ## 0.4.14 — 2026-12-14
 
 - Fix #39. Quoting a reply now shows its embedded text when Native marks the nested quote (49/57) as unsupported. Missing or blank text still shows the original placeholder.
