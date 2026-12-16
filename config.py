@@ -164,8 +164,19 @@ CONFIG_METADATA = {
         ),
     },
     "enable_private_reply": {"type": "bool", "description": "启用私聊回复"},
-    "receive_albums": {"type": "bool", "description": "合并接收微信相册和私聊连续图片"},
-    "send_albums": {"type": "bool", "description": "批量发送连续图片和视频（Native 4.8+）"},
+    "receive_albums": {
+        "type": "bool",
+        "description": "合并接收图片",
+        "hint": "将微信相册或私聊中连续收到的图片合并为一条消息处理。",
+    },
+    "send_albums": {
+        "type": "bool",
+        "description": "批量发送图片和视频",
+        "hint": (
+            "Native 4.8+ 支持批量发送同一条消息中连续的图片和视频。"
+            "版本过旧或无法识别时逐项发送。"
+        ),
+    },
     "enable_media": {
         "type": "bool",
         "description": "启用图片、PDF 与语音识别",
