@@ -9,7 +9,7 @@ from astrbot.api.platform import Platform
 from astrbot.core.agent.tool import ToolSet
 
 from .event import WeChatNativeEvent, session_id, session_target
-from .native_client import NativeAPIError, SendError
+from .native_client import NativeAPIError, SendError, valid_message_page
 
 try:
     from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
@@ -460,7 +460,7 @@ async def find_quoted_message(ctx, reference, *, limit, accept=None, max_id_leng
     message_id = ctx.adapter.state.find_message_id(ctx.thread, server_id)
     if message_id is None:
         items = (await client.messages(ctx.thread, limit=limit)).get("items")
-        if not isinstance(items, list) or len(items) > limit:
+        if not valid_message_page(items, limit):
             return None
         candidates = [item.get("id") for item in items if matches(item)]
         if len(candidates) != 1:

@@ -24,6 +24,7 @@ from astrbot.api.star import StarTools
 from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.star_handler import star_handlers_registry
 
+from .albums import collect_photo
 from .config import (
     ADAPTER_ID,
     CONFIG_METADATA,
@@ -182,6 +183,7 @@ class WeChatNativeAdapter(Platform):
         self._state_closed = False
         self._run_task = None
         self._send_tasks = set()
+        self._pending_albums = {}
         self._media_tasks = set()
         self._media_semaphore = asyncio.Semaphore(MAX_CONCURRENT_MEDIA_TASKS)
         self._sender_names = SenderNames()
@@ -775,6 +777,13 @@ class WeChatNativeAdapter(Platform):
         return original
 
     def _schedule_media_message(self, raw, wrapped):
+        album = collect_photo(self._pending_albums, raw, self.native_config)
+        if album:
+            if len(album.members) > 1:
+                # The first message owns the only reply for this group.
+                self.state.mark_message(raw["id"], "no_reply")
+                return
+            wrapped.set_extra("wechat_native_album", album)
         self._events[raw["id"]] = wrapped
         task = asyncio.create_task(self._process_media_message(raw, wrapped))
         wrapped.set_extra("wechat_native_media_task", task)
@@ -819,7 +828,14 @@ class WeChatNativeAdapter(Platform):
             ):
                 raise MediaError("recalled")
 
+        album = wrapped.get_extra("wechat_native_album")
         try:
+            if album:
+                try:
+                    await album.wait()
+                finally:
+                    if self._pending_albums.get(album.key) is album:
+                        del self._pending_albums[album.key]
             async with self._media_semaphore:
                 guard()
                 logger.info(
@@ -977,12 +993,21 @@ class WeChatNativeAdapter(Platform):
                         self.native_config,
                         self.bot_self_id,
                         image_bytes=image_bytes,
+                        image_count=len(album.members) if album else 1,
                         pdf_name=pdf_name,
                         voice_bytes=voice_bytes,
                         sticker=is_sticker,
                     )
                     enriched.sender = wrapped.message_obj.sender
                     event = WeChatNativeEvent(enriched, self)
+                    if album:
+                        for mid, _ in album.members[1:]:
+                            data = await self.client.fetch_image(mid, quoted=False, guard=guard)
+                            guard()
+                            event.get_messages().append(Image.fromBytes(data))
+                        await album.check(self.client)
+                        guard()
+                        event.set_extra("wechat_native_album", album)
                 event.set_extra("wechat_native_media_kind", media_kind)
                 if is_pdf:
                     event.set_extra("wechat_native_pdf", {"name": pdf_name, "text": pdf_text})
@@ -1216,7 +1241,22 @@ class WeChatNativeAdapter(Platform):
             for active in list(self._events.values()):
                 raw = active.message_obj.raw_message
                 reference = active.get_extra("wechat_native_recent_image") or raw.get("quote")
-                if raw["threadId"] == thread and (raw.get("serverId") == server_id):
+                album = active.get_extra("wechat_native_album")
+                if (
+                    album
+                    and album.key[0] == thread
+                    and any(sid == server_id for _, sid in album.members)
+                ):
+                    if self._pending_albums.get(album.key) is album:
+                        del self._pending_albums[album.key]
+                    active.set_extra("wechat_native_quote_invalidated", True)
+                    active.stop_event()
+                    if self.state.message_status(raw["id"]) == "queued":
+                        self.state.mark_message(raw["id"], "no_reply")
+                    task = active.get_extra("wechat_native_media_task")
+                    if task and not task.done():
+                        task.cancel()
+                elif raw["threadId"] == thread and (raw.get("serverId") == server_id):
                     active.stop_event()
                     media_task = active.get_extra("wechat_native_media_task")
                     if media_task and not media_task.done():
@@ -1343,6 +1383,20 @@ class WeChatNativeAdapter(Platform):
         )
         recent_kind, recent_source = None, None
         if fresh:
+            # 文字、原生相册等消息打断私聊连续发图，避免跨问题合并。
+            if (
+                received
+                and isinstance(raw.get("senderId"), str)
+                and (
+                    msg_type != 3
+                    or raw.get("mediaGroup") is not None
+                    or raw.get("body")
+                    or raw.get("quote")
+                )
+            ):
+                album = self._pending_albums.pop((thread, raw.get("senderId"), None), None)
+                if album:
+                    album.ready.set()
             self._remember_group_image(raw, origin)
             if kind == "text":
                 recent_kind, recent_source = self._recent_media_request(raw, converted.message_str)
@@ -1722,6 +1776,7 @@ class WeChatNativeAdapter(Platform):
                     event.stop_event()
                     return False
 
+                album = event.get_extra("wechat_native_album") if event else None
                 text_quote = quote
 
                 def check_local_source():
@@ -1781,10 +1836,18 @@ class WeChatNativeAdapter(Platform):
                             or self.state.message_status(quote["messageId"]) == "recalled"
                         ):
                             raise ValueError("Native 引用来源已失效，未提交发送")
+                    if album:
+                        await album.check(self.client)
                     # A recall can arrive while the last Native read is in flight.
                     check_local_source()
 
+                batch_enabled = self.native_config.send_albums and (
+                    self.client.native_version or ()
+                ) >= (4, 8, 0)
+                next_part = 0
                 for index, part in enumerate(parts):
+                    if index < next_part:
+                        continue
                     if self.loop_guard.blocked(thread):
                         if message_id and self.state.message_status(message_id) == "replied":
                             self.state.mark_message(message_id, "partial")
@@ -1818,11 +1881,32 @@ class WeChatNativeAdapter(Platform):
                         "WeChat Native 开始发送回复：message=%s receipt_key=%s", message_id, key
                     )
                     try:
-                        if index or not isinstance(part, str):
+                        if album or index or not isinstance(part, str):
                             await check_current_source()
                         if self.loop_guard.blocked(thread):
                             raise ValueError("自动回复已静默停止")
-                        if sticker is not None:
+                        batch = []
+                        if (
+                            batch_enabled
+                            and isinstance(part, (Image, Video))
+                            and not (
+                                self.native_config.send_gif_as_sticker
+                                and content_type == "image/gif"
+                            )
+                        ):
+                            batch = await self._stage_album(
+                                parts, index, data, content_type, key, check_local_source
+                            )
+                        if batch:
+                            receipt = await self.client.send_media_batch(
+                                thread,
+                                batch,
+                                key,
+                                record_job=lambda job_id: self.state.record_send_id(key, job_id),
+                                before_send=check_current_source,
+                            )
+                            next_part = index + len(batch)
+                        elif sticker is not None:
 
                             def record_sticker_job(job_id):
                                 self.state.record_send_id(key, job_id)
@@ -1937,6 +2021,41 @@ class WeChatNativeAdapter(Platform):
                         self.state.mark_message(message_id, "replied")
                 return True
 
+    async def _stage_album(self, parts, start, first, first_type, key, guard):
+        """Keep only the first and current payload in memory. GIF stickers split runs."""
+        items = []
+        for index in range(start + 1, min(start + 99, len(parts))):
+            component = parts[index]
+            if isinstance(component, Video):
+                data, mime = await self.client.load_outgoing_video(component)
+            elif isinstance(component, Image):
+                data, mime = await load_outgoing_image(component)
+                if self.native_config.send_gif_as_sticker and mime == "image/gif":
+                    parts[index] = Image.fromBytes(data)
+                    break
+            else:
+                break
+            if not items:
+                guard()
+                items.append(
+                    await self.client.stage_batch_item(
+                        first,
+                        first_type,
+                        key + "-0",
+                        original=self.native_config.image_quality_original,
+                    )
+                )
+            guard()
+            items.append(
+                await self.client.stage_batch_item(
+                    data,
+                    mime,
+                    f"{key}-{len(items)}",
+                    original=self.native_config.image_quality_original,
+                )
+            )
+        return items
+
     async def _send_image_part(self, thread, data, content_type, key, before_send) -> dict:
         """Send one image part, as a prepared WeChat sticker when that is enabled.
 
@@ -2013,6 +2132,7 @@ class WeChatNativeAdapter(Platform):
             await asyncio.gather(*tasks, return_exceptions=True)
         for event in list(self._events.values()):
             event.stop_event()
+        self._pending_albums.clear()
         self.summary_cache.clear()
         self.contact_cards.clear()
         self._recent_group_images.clear()

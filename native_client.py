@@ -196,11 +196,52 @@ _NON_TRANSFERABLE_STATES = {
 }
 
 
+def valid_message_page(items, limit):
+    if not isinstance(items, list) or len(items) > limit + 100:
+        return False
+    if len(items) <= limit:
+        return True
+    # Native 4.8 extends the page only to finish its last media group.
+    group_id = None
+    for item in items[limit - 1 :]:
+        group = item.get("mediaGroup") if isinstance(item, dict) else None
+        current = group.get("id") if isinstance(group, dict) else None
+        if not isinstance(current, str) or not current or group_id not in (None, current):
+            return False
+        group_id = current
+    return True
+
+
 class NativeAPIError(Exception):
     def __init__(self, status: int, code: str = "request_failed"):
         self.status = status
         self.code = code if code in _SAFE_CODES else "request_failed"
         super().__init__(f"Native API HTTP {status}: {self.code}")
+
+
+class ArticleUnavailable(NativeAPIError):
+    def __init__(self, reason, upstream_status):
+        super().__init__(502, "article_unavailable")
+        self.details = {}
+        if reason in (
+            "authorization_invalid",
+            "destination_not_allowed",
+            "timeout",
+            "response_too_large",
+            "fetch_failed",
+            "redirect_not_allowed",
+            "too_many_redirects",
+            "http_status",
+            "body_missing",
+            "body_empty",
+        ):
+            self.details["reason"] = reason
+            if (
+                reason == "http_status"
+                and type(upstream_status) is int
+                and 100 <= upstream_status <= 599
+            ):
+                self.details["upstreamStatus"] = upstream_status
 
 
 class _OversizedJSON(NativeAPIError):
@@ -975,6 +1016,7 @@ class NativeClient:
             else "request_failed"
         )
         code = default_code
+        error = None
         try:
             body = await self._read_json(response)
             error = body.get("error")
@@ -984,6 +1026,8 @@ class NativeClient:
             pass  # Preserve the HTTP status even when its error body is unusable.
         if code not in _SAFE_CODES:
             code = default_code
+        if response.status == 502 and code == "article_unavailable":
+            raise ArticleUnavailable(error.get("reason"), error.get("upstreamStatus"))
         raise NativeAPIError(response.status, code)
 
     async def _request(
@@ -2784,6 +2828,86 @@ class NativeClient:
             record_job=record_job,
             before_send=before_send,
         )
+
+    async def stage_batch_item(self, data, content_type, key, *, original):
+        if content_type.startswith("image/"):
+            source = await self.stage_image(data, content_type, key)
+            if not source:
+                raise ValueError("invalid_batch_image")
+            item = {"kind": "image", "sourceId": source["id"]}
+            if original:
+                item["imageQuality"] = "original"
+            return item
+        if len(data) > self.video_max_bytes or _video_content_type(data) != content_type:
+            raise ValueError("invalid_batch_video")
+        filename = "video.mov" if content_type == "video/quicktime" else "video.mp4"
+        source = await self._upload_source(
+            data, content_type, filename, key, upload_seconds=VIDEO_TRANSFER_TIMEOUT
+        )
+        return {"kind": "video", "sourceId": source["id"]}
+
+    async def send_media_batch(self, thread, items, key, *, record_job, before_send):
+        if not 2 <= len(items) <= 99:
+            raise ValueError("invalid_batch_length")
+        payload = {
+            "kind": "media_batch",
+            "threadId": thread,
+            "items": items,
+            "asSet": len(items) >= 3,
+        }
+        await before_send()
+        job = await self._submit_send(payload, key)
+        job_id = None
+        deadline = asyncio.get_running_loop().time() + self.video_send_timeout
+        while True:
+            if (
+                not isinstance(job.get("id"), str)
+                or not job["id"]
+                or (job_id is not None and job["id"] != job_id)
+                or job.get("accountId") != self.account_id
+                or job.get("threadId") != thread
+                or job.get("kind") != "send_batch"
+            ):
+                raise SendError("receipt_identity_mismatch", key, job_id)
+            if job_id is None:
+                job_id = job["id"]
+                record_job(job_id)
+            state = job.get("state")
+            if state in ("failed", "cancelled", "partial", "needs_review"):
+                raise SendError(state, key, job_id)
+            if state == "accepted":
+                result = job.get("result")
+                rows = result.get("items") if isinstance(result, dict) else None
+                if not isinstance(rows, list) or len(rows) != len(items):
+                    raise SendError("unknown", key, job_id)
+                ids = []
+                for index, (item, row) in enumerate(zip(items, rows, strict=True)):
+                    if (
+                        not isinstance(row, dict)
+                        or type(row.get("index")) is not int
+                        or row["index"] != index
+                        or row.get("sourceId") != item["sourceId"]
+                        or row.get("kind") != item["kind"]
+                        or row.get("state") != "accepted"
+                        or not isinstance(row.get("serverMessageId"), str)
+                        or not row["serverMessageId"]
+                        or not isinstance(row.get("messageId"), str)
+                        or not row["messageId"]
+                    ):
+                        raise SendError("receipt_identity_mismatch", key, job_id)
+                    ids.append(row["messageId"])
+                if result.get("messageIds") != ids or len(set(ids)) != len(ids):
+                    raise SendError("unknown", key, job_id)
+                return job
+            remaining = deadline - asyncio.get_running_loop().time()
+            if state not in ("queued", "running") or remaining <= 0:
+                raise SendError("status_unavailable", key, job_id)
+            try:
+                async with asyncio.timeout(remaining):
+                    await asyncio.sleep(self.poll_interval)
+                    job = await self.job(job_id)
+            except (NativeAPIError, TimeoutError):
+                raise SendError("status_unavailable", key, job_id) from None
 
     async def _send_media(
         self,

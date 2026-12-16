@@ -39,6 +39,8 @@ DEFAULT_CONFIG = {
     "token_file": "/run/secrets/wechat-api-token",
     "enable_private_reply": True,
     "enable_media": True,
+    "receive_albums": True,
+    "send_albums": True,
     "image_quality_original": False,
     "video_max_mb": DEFAULT_VIDEO_MAX_MB,
     "send_gif_as_sticker": True,
@@ -162,6 +164,8 @@ CONFIG_METADATA = {
         ),
     },
     "enable_private_reply": {"type": "bool", "description": "启用私聊回复"},
+    "receive_albums": {"type": "bool", "description": "合并接收微信相册和私聊连续图片"},
+    "send_albums": {"type": "bool", "description": "批量发送连续图片和视频（Native 4.8+）"},
     "enable_media": {
         "type": "bool",
         "description": "启用图片、PDF 与语音识别",
@@ -282,6 +286,8 @@ class NativeConfig:
     token_file: str = field(repr=False)
     enable_private_reply: bool = True
     enable_media: bool = True
+    receive_albums: bool = True
+    send_albums: bool = True
     image_quality_original: bool = False
     send_gif_as_sticker: bool = True
     gif_sticker_compression: str = "auto"
@@ -341,6 +347,8 @@ class NativeConfig:
         for key in (
             "enable_private_reply",
             "enable_media",
+            "receive_albums",
+            "send_albums",
             "image_quality_original",
             "send_gif_as_sticker",
             "enable_stickers",
@@ -382,6 +390,8 @@ class NativeConfig:
             token=data.get("token", ""),
             token_file=data.get("token_file", ""),
             enable_private_reply=data.get("enable_private_reply", True),
+            receive_albums=data.get("receive_albums", True),
+            send_albums=data.get("send_albums", True),
             enable_media=data.get("enable_media", True),
             image_quality_original=data.get("image_quality_original", False),
             video_max_mb=video_max_mb,

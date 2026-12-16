@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.16 — 2026-12-16
+
+- Combine up to nine photos into one AstrBot event. In private chats, consecutive photos wait two seconds after the last arrival, including when only one photo is sent. In groups, only photos from the same sender and Native album are combined. Set `receive_albums` to `false` to process photos individually.
+- On Native v4.8.0 or later, send consecutive images and videos in one message chain in batches of up to 99. Batches of three or more request WeChat’s grouped display. Set `send_albums` to `false` to send items individually. [Album usage](docs/features.md#微信相册收发)
+- Accept Native v4.8.0 history pages that extend past the requested limit to finish an album.
+- On Native v4.9.0, `wechat_read_article` supports media-only Official Account articles, lists media types in document order and reports safe failure reasons without exposing media URLs.
+
 ## 0.4.15 — 2026-12-15
 
 - Merge #37. Other AstrBot plugins can now send Music components as native WeChat music cards. Invalid cards are rejected before submission.

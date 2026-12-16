@@ -263,6 +263,7 @@ def convert_message(
     self_id: str,
     *,
     image_bytes: bytes | None = None,
+    image_count: int = 1,
     pdf_name: str | None = None,
     voice_bytes: bytes | None = None,
     sticker: bool = False,
@@ -291,7 +292,11 @@ def convert_message(
         # body intact, and never treat an ordinary typed @name as metadata.
         text = re.sub(r"^(?:@[^\u2005\r\n]+\u2005[ \t]*)+", "", text)
     if image_bytes is not None and not text.strip():
-        text = DEFAULT_IMAGE_PROMPT
+        text = (
+            f"请按顺序描述这 {image_count} 张图片的内容。"
+            if image_count > 1
+            else DEFAULT_IMAGE_PROMPT
+        )
     if pdf_name is not None and not text.strip():
         text = DEFAULT_PDF_PROMPT
     result.message_str = text

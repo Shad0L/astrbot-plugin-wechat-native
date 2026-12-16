@@ -30,6 +30,8 @@ Native Token 需要目标账号的 **read + send + media** 权限。同机 Docke
 | --- | --- | --- |
 | `enable_private_reply` | `true` | 是否回复私聊 |
 | `enable_media` | `true` | 启用图片、PDF 与语音接收；群聊支持引用媒体 + @提问，或先发送再 @并使用读取指令 |
+| `receive_albums` | `true` | 开启 `enable_media` 后合并微信原生相册和私聊连续图片，每批最多 9 张。见[微信相册收发](features.md#微信相册收发) |
+| `send_albums` | `true` | Native v4.8.0 起批量发送同一消息链中连续的图片和视频，至少 3 项时请求合并展示 |
 | `image_quality_original` | `false` | 以原图画质发送图片；关闭时按标准画质发送，微信端会压缩。开启后 JPEG 原样发送，PNG、GIF、WebP 转为全分辨率 JPEG |
 | `video_max_mb` | `25` | 单个发送视频源文件的大小上限，填写正整数，单位 MB（1 MB = 1,048,576 字节）。实际取此值和 Native 上传、视频发送上限中的最小值 |
 | `send_gif_as_sticker` | `true` | GIF 以微信表情发送；开启时走 Native 的贴纸制备通道，失败则回退普通图片 |
