@@ -1052,6 +1052,50 @@ class NativeClient:
         except (aiohttp.ClientError, TimeoutError, OSError):
             raise NativeAPIError(0, "timeout") from None
 
+    async def _profile_request(self, method, suffix="", **kwargs):
+        value = await self._request(
+            method, self.prefix + "/profile" + suffix, expected_status=200, **kwargs
+        )
+        if value.get("accountId") != self.account_id or not isinstance(value.get("nickname"), str):
+            raise NativeAPIError(502)
+        return value
+
+    async def own_profile(self, *, refresh=False):
+        return await self._profile_request("GET", params={"refresh": "true"} if refresh else {})
+
+    async def update_profile(self, fields):
+        return await self._profile_request("PATCH", json=fields)
+
+    async def upload_profile_image(self, kind, data):
+        if kind not in ("avatar", "cover"):
+            raise ValueError
+        mime = validate_image_bytes(data, max_bytes=10 * 1024 * 1024)
+        return await self._profile_request(
+            "PUT", "/" + kind, headers={"Content-Type": mime}, data=data
+        )
+
+    async def profile_image(self, kind, *, reset=False):
+        if kind not in ("avatar", "cover", "qr-code") or (reset and kind != "qr-code"):
+            raise ValueError
+        if self.closed:
+            raise NativeAPIError(0)
+        url = self.api_url + self.prefix + "/profile/" + kind + ("/reset" if reset else "")
+        try:
+            async with self._session.request(
+                "POST" if reset else "GET", url, allow_redirects=False
+            ) as response:
+                await self._raise_for_status(response)
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(16384):
+                    data.extend(chunk)
+                    if len(data) > MAX_IMAGE_BYTES:
+                        raise MediaError("too_large")
+                if validate_image_bytes(data) != response.content_type:
+                    raise MediaError("unsupported_format")
+                return bytes(data)
+        except (aiohttp.ClientError, TimeoutError, OSError):
+            raise NativeAPIError(0, "timeout") from None
+
     async def accounts(self):
         return await self._request("GET", "/accounts")
 

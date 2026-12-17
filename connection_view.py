@@ -9,6 +9,7 @@ from astrbot.api.web import json_response, request
 from .config import PLUGIN_ID, NativeConfig
 from .connection_probe import probe_connection, saved_robots
 from .login_session import LoginError
+from .own_profile import ProfilePanel
 from .panel_analytics import (
     ThreadNameCache,
     merge_panel_data,
@@ -37,6 +38,32 @@ class ConnectionView:
         self.context = context
         self.login_sessions = login_sessions
         self._name_cache = ThreadNameCache()
+        self.profiles = ProfilePanel(login_sessions.kv) if login_sessions else None
+
+    async def profile(self):
+        try:
+            self._authorize_login()
+            values = await request.json()
+            if not isinstance(values, dict) or request.query:
+                raise LoginError("资料请求参数无效", 400)
+            bot = next((r for r in saved_robots(self.context, enabled_only=True)
+                        if r["id"] == values.get("bot_id")), None)
+            if not bot:
+                raise LoginError("请选择已启用的机器人", 404)
+            if values.get("action") == "signal" and set(values) == {"action", "bot_id"}:
+                adapter = self.context.get_platform_inst(bot["id"])
+                config = NativeConfig.from_dict(bot)
+                active = getattr(adapter, "native_config", None)
+                if (active and active.account_id == config.account_id
+                        and active.api_url == config.api_url):
+                    return _json({"signal": getattr(adapter, "profile_signal", None)})
+                return _json({"signal": None})
+            return _json(await self.profiles.handle(bot, values))
+        except LoginError as error:
+            return json_response({"reason": error.reason}, status_code=error.status,
+                                 headers={"Cache-Control": "no-store"})
+        except Exception:
+            return _json({"reason": "暂时无法确认操作结果，请刷新核对，勿重复提交。"})
 
     def _robots(self):
         # Read saved settings, including disabled/unstartable robots. Never use

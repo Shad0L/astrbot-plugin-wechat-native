@@ -47,6 +47,7 @@ DEFAULT_CONFIG = {
     "gif_sticker_compression": "auto",
     "enable_stickers": False,
     "allowed_users": [],
+    "profile_management_mode": "disabled",
     "group_reply_mode": "mention",
     "group_reply_style": "mention",
     "enable_group_red_packet_reply": False,
@@ -234,6 +235,13 @@ CONFIG_METADATA = {
         "description": "私聊用户白名单",
         "hint": "使用 senderId；空列表允许所有私聊用户",
     },
+    "profile_management_mode": {
+        "type": "string",
+        "description": "管理员私聊管理微信资料",
+        "options": ["disabled", "read", "edit"],
+        "labels": ["关闭", "仅查看", "查看和修改"],
+        "hint": "仅适用于管理员私聊。修改需配置 Admin Token，不影响 Dashboard 管理。",
+    },
     "group_reply_mode": {
         "type": "string",
         "description": "群聊触发模式",
@@ -304,6 +312,7 @@ class NativeConfig:
     gif_sticker_compression: str = "auto"
     enable_stickers: bool = False
     allowed_users: frozenset[str] = frozenset()
+    profile_management_mode: str = "disabled"
     group_reply_mode: str = "mention"
     group_reply_style: str = "mention"
     enable_group_red_packet_reply: bool = False
@@ -343,6 +352,9 @@ class NativeConfig:
         account = data.get("account_id", "")
         if not isinstance(account, str) or not account.strip():
             raise ValueError("account_id 必填")
+        profile_mode = data.get("profile_management_mode", "disabled")
+        if profile_mode not in ("disabled", "read", "edit"):
+            raise ValueError("profile_management_mode 必须为 disabled/read/edit")
         mode = data.get("group_reply_mode", "mention")
         if mode not in {"mention", "all", "probability", "disabled"}:
             raise ValueError("group_reply_mode 必须为 mention/all/probability/disabled")
@@ -409,6 +421,7 @@ class NativeConfig:
             send_gif_as_sticker=data.get("send_gif_as_sticker", True),
             gif_sticker_compression=compression,
             enable_stickers=data.get("enable_stickers", False),
+            profile_management_mode=profile_mode,
             group_reply_mode=mode,
             group_reply_style=style,
             enable_group_red_packet_reply=data.get("enable_group_red_packet_reply", False),

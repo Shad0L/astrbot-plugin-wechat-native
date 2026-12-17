@@ -647,7 +647,8 @@ class StateStore:
             for row in self.db.execute(
                 "SELECT * FROM action_intents WHERE account=? "
                 "AND status IN ('pending','needs_review') "
-                "AND action NOT IN ('wechat_save_favorite_note','wechat_get_favorite_note') "
+                "AND action NOT IN ('wechat_save_favorite_note','wechat_get_favorite_note',"
+                "'wechat_get_own_profile','wechat_update_own_profile') "
                 "ORDER BY (action='set_labels' AND operation_id IS NULL), created LIMIT 100",
                 (account,),
             )

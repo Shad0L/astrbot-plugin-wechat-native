@@ -504,7 +504,8 @@ def test_automatic_refresh_preserves_offline_status_and_layout(page, result):
         expect(notice).to_have_text(result["reason"])
     connection_status = page.locator("#connection-status").inner_text()
     wechat_status = page.locator("#wechat-status").inner_text()
-    metrics_top = page.locator(".metrics").bounding_box()["y"]
+    active_content = notice if result.get("health") == "offline" else page.locator(".metrics")
+    metrics_top = active_content.bounding_box()["y"]
 
     for index in (1, 2):
         page.clock.fast_forward(30000)
@@ -512,10 +513,10 @@ def test_automatic_refresh_preserves_offline_status_and_layout(page, result):
         expect(page.locator("#connection-status")).to_have_text(connection_status)
         expect(page.locator("#wechat-status")).to_have_text(wechat_status)
         expect(notice).to_be_visible()
-        assert page.locator(".metrics").bounding_box()["y"] == metrics_top
+        assert active_content.bounding_box()["y"] == metrics_top
         complete(page, result, index)
         expect(page.get_by_role("button", name="刷新", exact=True)).to_be_enabled()
-        assert page.locator(".metrics").bounding_box()["y"] == metrics_top
+        assert active_content.bounding_box()["y"] == metrics_top
 
     page.get_by_role("button", name="刷新", exact=True).click()
     page.wait_for_function("window.pendingChecks.length === 4")
@@ -535,7 +536,7 @@ def test_post_login_checks_preserve_offline_status_until_online(page):
     complete(page, offline_result())
     expect(page.locator("#login-status")).to_contain_text("登录任务已完成")
     expect(page.get_by_role("button", name="刷新", exact=True)).to_be_enabled()
-    metrics_top = page.locator(".metrics").bounding_box()["y"]
+    login_top = page.locator("#login-panel").bounding_box()["y"]
 
     for index in (1, 2):
         page.clock.fast_forward(2000)
@@ -544,7 +545,7 @@ def test_post_login_checks_preserve_offline_status_until_online(page):
         expect(page.locator("#wechat-status")).to_have_text("离线")
         expect(page.locator("#failure-reason")).to_be_hidden()
         expect(page.locator("#login-status")).to_contain_text("登录任务已完成")
-        assert page.locator(".metrics").bounding_box()["y"] == metrics_top
+        assert page.locator("#login-panel").bounding_box()["y"] == login_top
         complete(page, offline_result(), index)
         expect(page.get_by_role("button", name="刷新", exact=True)).to_be_enabled()
 
@@ -819,3 +820,106 @@ def test_qr_login_shows_progress_in_a_single_card(page):
     expect(page.locator("#login-step-2")).to_have_attribute("aria-current", "step", timeout=4000)
     expect(page.locator("#login-step-1")).not_to_have_attribute("aria-current", "step")
     expect(page.locator("#login-qr")).to_be_hidden()
+
+
+def test_profile_tabs_and_private_edit(page):
+    open_view(page, [{"id": "native-1"}, {"id": "native-2"}])
+    page.evaluate("""() => {
+      const original = window.AstrBotPluginView.apiPost;
+      const profile = {nickname:"小橘", username:"wxid_1", gender:"male", region:{},
+          signature:"你好", patSuffix:"", accountId:"a", cover:{available:false}};
+      window.AstrBotPluginView.apiPost = async (endpoint,args) => {
+        if (endpoint !== "connection/profile") return original(endpoint,args);
+        window.calls.push([endpoint,args]);
+        if(args.action === "patch") { Object.assign(profile,args.fields); return {ok:true}; }
+        return {profile,revision:"rev", editable:true,mode:"read",version:"4.10.0"};
+      };
+    }""")
+    start_check(page)
+    complete(page, offline_result())
+    expect(page.locator("#login-qr")).to_be_visible()
+    page.get_by_text("数据概览", exact=True).click(timeout=1500)
+    expect(page.locator("#login-qr")).to_be_hidden()
+    page.get_by_text("前往登录").click()
+    expect(page.locator("#login-qr")).to_be_visible()
+    page.locator("#test-connection").click()
+    page.wait_for_function("window.pendingChecks.length===2")
+    complete(page, dict(health="online", state="connected", wechat_online=True), 1)
+    expect(page.locator("#profile-name")).to_have_text("小橘")
+    page.get_by_text("编辑", exact=True).click()
+    page.get_by_label("昵称", exact=True).fill("小北")
+    page.get_by_text("保存修改").click()
+    expect(page.locator("#profile-name")).to_have_text("小北")
+    fields = page.evaluate("window.calls.find(c=>c[1].action==='patch')[1].fields")
+    assert fields == {"nickname": "小北"}
+    for width in (320, 1280):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#robot-select").select_option("native-2")
+    expect(page.locator("#profile-name")).to_be_hidden()
+
+
+def test_profile_media_and_reset_confirmation(page):
+    from test_native_client import VALID_PNG
+
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("""() => {
+      const profile = {nickname:"小橘", gender:"male", region:{}, accountId:"a", cover:{}};
+      window.AstrBotPluginView.apiPost = async (endpoint,args) => {
+        window.calls.push([endpoint,args]);
+        if (args.action==="qr-code" || args.action==="reset") {
+          return {image:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"};
+        }
+        if (args.action==="upload") return {ok:true};
+        if (args.action==="signal") return {signal:1};
+        return {profile,revision:"rev",editable:true};
+      };
+    }""")
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.locator("#account-tab").click()
+    page.locator("#change-avatar").click()
+    page.locator("input[type=file]").set_input_files(
+        {"name": "avatar.png", "mimeType": "image/png", "buffer": VALID_PNG}
+    )
+    page.get_by_text("确认更换").click(timeout=2500)
+    expect(page.locator("#profile-dialog")).to_be_hidden()
+    assert page.evaluate("window.calls.find(c=>c[1].action==='upload')[1].kind") == "avatar"
+    page.locator("#personal-qr").click()
+    page.get_by_text("重置二维码", exact=True).click()
+    assert not page.evaluate("window.calls.some(c=>c[1].action==='reset')")
+    page.get_by_text("确认重置").click()
+    expect(page.get_by_text("保存二维码")).to_be_visible()
+    assert page.evaluate("window.calls.filter(c=>c[1].action==='reset').length") == 1
+    page.keyboard.press("Escape")
+    expect(page.locator("#profile-dialog img")).to_have_count(0)
+
+
+def test_remote_profile_signal_preserves_draft(page):
+    page.clock.install()
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("""() => {
+      window.version=1;
+      window.AstrBotPluginView.apiPost=async (_,args)=>args.action==="signal"
+        ? {signal:window.version}
+        : {profile:{nickname:"昵称"+window.version,gender:"male",region:{},cover:{}},
+           revision:String(window.version),editable:true,mode:"disabled"};
+    }""")
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.locator("#account-tab").click()
+    expect(page.locator("#profile-name")).to_have_text("昵称1")
+    page.evaluate("window.version=2")
+    page.clock.fast_forward(3000)
+    expect(page.locator("#profile-name")).to_have_text("昵称2")
+    page.locator("#edit-profile").click()
+    page.get_by_label("昵称", exact=True).fill("草稿")
+    page.evaluate("window.version=3")
+    page.clock.fast_forward(3000)
+    expect(page.locator("#dialog-error")).to_contain_text("资料已变化")
+    expect(page.get_by_label("昵称", exact=True)).to_have_value("草稿")
+    expect(page.get_by_text("保存修改")).to_be_disabled(timeout=500)
+    page.keyboard.press("Escape")
+    expect(page.get_by_text("放弃修改")).to_be_visible()
+    page.get_by_text("放弃修改").click()
+    expect(page.locator("#profile-name")).to_have_text("昵称3")

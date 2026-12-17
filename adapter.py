@@ -164,16 +164,21 @@ class WeChatNativeAdapter(Platform):
             cfg.api_url, cfg.account_id, cfg.load_token(), video_max_mb=cfg.video_max_mb
         )
         self.admin_client = None
-        if (cfg.enable_wechat_actions or cfg.enable_friend_requests) and cfg.admin_token_file:
+        if cfg.admin_token_file and (
+            cfg.enable_wechat_actions
+            or cfg.enable_friend_requests
+            or cfg.profile_management_mode == "edit"
+        ):
             try:
                 admin_token = replace(cfg, token="", token_file=cfg.admin_token_file).load_token()
             except ValueError:
-                if not cfg.enable_friend_requests:
+                if cfg.enable_wechat_actions and not cfg.enable_friend_requests:
                     raise
-                logger.warning("WeChat Native 管理 Token 不可用，好友申请写操作暂不可用")
+                logger.warning("WeChat Native 管理 Token 不可用，管理操作暂不可用")
             else:
                 self.admin_client = NativeClient(cfg.api_url, cfg.account_id, admin_token)
         # PlatformManager owns client_self_id (its instance/task UUID).
+        self.profile_signal = 0
         self.bot_self_id = cfg.account_id
         root = state_dir if state_dir is not None else StarTools.get_data_dir(PLUGIN_ID)
         self.state = StateStore(
@@ -1281,6 +1286,13 @@ class WeChatNativeAdapter(Platform):
             and data.get("authentication") in ("logged_out", "saved_unvalidated")
         ):
             self.contact_cards.clear()
+        if (
+            event["kind"] == "contact.updated"
+            and data.get("source") == "remote_sync"
+            and data.get("contactId") == self.bot_self_id
+            and ("accountId" not in data or data["accountId"] == self.native_config.account_id)
+        ):
+            self.profile_signal += 1
         if event["kind"] == "friend_request.updated" and self.native_config.enable_friend_requests:
             await self.friend_requests.notify(event)
         upload_completed = (

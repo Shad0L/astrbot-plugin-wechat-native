@@ -49,6 +49,10 @@
         </div>
       </header>
 
+      <nav class="profile-tabs" aria-label="面板页面">
+        <button id="overview-tab" aria-pressed="true">数据概览</button>
+        <button id="account-tab" aria-pressed="false">账号管理</button>
+      </nav>
       <div class="connection-notice" aria-label="连接提示">
         <div id="connection-reason" class="connection-reason" hidden>
           <svg class="notice-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
@@ -57,6 +61,7 @@
           </svg>
           <p id="failure-reason" role="alert"></p>
         </div>
+        <button id="go-login" class="refresh-btn" hidden>前往登录</button>
         <section id="login-panel" class="login-card" aria-labelledby="login-title" hidden>
           <div class="login-info">
             <div class="login-heading">
@@ -90,6 +95,45 @@
         </section>
       </div>
 
+      <div id="account-view" hidden>
+        <div id="profile-notice" role="status"></div>
+        <div id="profile-content" hidden>
+          <article class="profile-card">
+            <div id="profile-cover">
+              <button id="view-cover" aria-label="预览朋友圈封面" hidden><img alt="朋友圈封面"></button>
+              <button id="change-cover">更换封面</button>
+            </div>
+            <div class="profile-identity">
+              <button id="profile-avatar" aria-label="预览头像"><img hidden alt="头像"><span>微信</span></button>
+              <div class="profile-bio">
+                <strong id="profile-name"></strong><span class="profile-online">在线</span>
+                <div id="profile-alias"></div><div id="profile-signature"></div>
+              </div>
+              <button id="personal-qr">我的二维码</button>
+            </div>
+          </article>
+          <div class="profile-grid">
+            <section class="profile-card">
+              <h2>个人资料<button id="edit-profile">编辑</button></h2>
+              <div id="profile-fields"></div>
+              <button id="change-avatar">更换头像</button>
+            </section>
+            <section class="profile-card">
+              <h2>账号信息</h2>
+              <div id="profile-info"></div>
+              <button id="sync-profile">从微信同步资料</button>
+              <button id="profile-review" hidden>已在微信核对上次操作</button>
+            </section>
+          </div>
+        </div>
+        <dialog id="profile-dialog" aria-labelledby="dialog-title">
+          <h2><span id="dialog-title"></span><button id="close-profile" aria-label="关闭">×</button></h2>
+          <div id="dialog-body"></div>
+          <p id="dialog-error" role="alert"></p>
+        </dialog>
+      </div>
+
+      <div id="overview-view">
       <div class="overview-header">
         <h2>用量概览</h2>
         <div id="range-picker" class="segmented" role="group" aria-label="统计时间范围">
@@ -257,6 +301,7 @@
         <dl id="config-content"></dl>
       </details>
 
+      </div>
       <footer>每 30 秒自动刷新 · 后台页面暂停刷新</footer>
     </main>
     <script type="module" src="./app.js"></script>
