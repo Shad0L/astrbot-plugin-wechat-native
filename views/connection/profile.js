@@ -244,7 +244,9 @@ export function createProfileView(bridge, select) {
       line("微信号", p.alias, true), line("账号 ID", p.accountId, true),
       line("机器人 ID", select.value, true), line("Native 版本", info.version || "未知")
     );
-    for (const id of ["change-avatar", "change-cover", "edit-profile"]) byId(id).disabled = !editable;
+    images.avatar.title = editable ? "查看或更换头像" : "预览头像";
+    images.avatar.setAttribute("aria-label", images.avatar.title);
+    for (const id of ["change-cover", "edit-profile"]) byId(id).disabled = !editable;
     byId("personal-qr").disabled = !info.editable;
     content.hidden = false;
   }
@@ -430,12 +432,18 @@ export function createProfileView(bridge, select) {
   byId("sync-profile").onclick = () => load(true);
   byId("edit-profile").onclick = edit;
   byId("personal-qr").onclick = () => { dialog("我的二维码"); submit("qr-code"); };
+  byId("change-cover").onclick = () => photo("cover");
   for (const [kind, parent] of Object.entries(images)) {
-    byId("change-" + kind).onclick = () => photo(kind);
     parent.onclick = () => {
       const img = parent.querySelector("img");
-      if (img.hasAttribute("src")) dialog(img.alt, img.cloneNode());
-      else if (info.editable) photo(kind);
+      if (!img.hasAttribute("src")) {
+        if (info.editable) photo(kind);
+        return;
+      }
+      dialog(img.alt, img.cloneNode());
+      if (kind === "avatar" && info.editable) {
+        body.append(actions(button("更换头像", () => photo(kind), "primary profile-write")));
+      }
     };
   }
   document.addEventListener("visibilitychange", () => {

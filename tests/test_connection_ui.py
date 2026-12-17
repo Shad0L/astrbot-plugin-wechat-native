@@ -870,12 +870,13 @@ def test_profile_media_and_reset_confirmation(page):
 
     open_view(page, [{"id": "native-1"}])
     page.evaluate("""() => {
-      const profile = {nickname:"小橘", gender:"male", region:{}, accountId:"a", cover:{}};
+      const profile = {nickname:"小橘", avatarAvailable:true, accountId:"a", cover:{}};
       window.AstrBotPluginView.apiPost = async (endpoint,args) => {
         window.calls.push([endpoint,args]);
         if (args.action==="qr-code" || args.action==="reset") {
           return {image:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"};
         }
+        if (args.action==="avatar") return {image:document.createElement("canvas").toDataURL()};
         if (args.action==="upload") return {ok:true};
         if (args.action==="signal") return {signal:1};
         return {profile,revision:"rev",editable:true};
@@ -884,7 +885,10 @@ def test_profile_media_and_reset_confirmation(page):
     start_check(page)
     complete(page, dict(health="online", state="connected", wechat_online=True))
     page.locator("#account-tab").click()
-    page.locator("#change-avatar").click()
+    expect(page.locator("#profile-avatar img")).to_be_visible()
+    page.locator("#profile-avatar").click()
+    expect(page.locator("#profile-dialog img")).to_be_visible()
+    page.get_by_role("button", name="更换头像", exact=True).click()
     page.locator("input[type=file]").set_input_files(
         {"name": "avatar.png", "mimeType": "image/png", "buffer": VALID_PNG}
     )
@@ -986,14 +990,11 @@ def test_profile_icons_copy_and_sync_toast(page):
     copy = page.get_by_role("button", name="复制微信号")
     expect(copy.locator("svg")).to_be_visible(timeout=1000)
     expect(page.locator("#edit-profile svg")).to_be_visible()
-    expect(page.locator("#change-avatar svg")).to_be_visible()
+    expect(page.locator("#change-avatar")).to_have_count(0)
     for width in (320, 1180):
         page.set_viewport_size({"width": width, "height": 800})
-        avatar = page.locator("#profile-avatar").bounding_box()
-        camera = page.locator("#change-avatar").bounding_box()
-        for axis, size in (("x", "width"), ("y", "height")):
-            edge = avatar[axis] + avatar[size]
-            assert edge - camera[size] <= camera[axis] + camera[size] / 2 <= edge
+        expect(page.locator("#profile-avatar")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     copy.click()
     assert page.evaluate("window.copied") == "orange"
     toast = page.locator("#profile-toast")
