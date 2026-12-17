@@ -71,6 +71,7 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     calls = []
     version = "4.7.1"
     current = profile()
+    timed_out = []
 
     async def native(req):
         calls.append(req.path)
@@ -90,7 +91,13 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
             return web.json_response(profile())
         if req.method == "PATCH":
             assert req.headers["Authorization"] == "Bearer test-admin"
-            assert await req.json() == {"signature": "新签名"}
+            fields = await req.json()
+            if "nickname" in fields:
+                timed_out.append(fields)
+                return web.Response(status=504)
+            if "region" in fields:
+                return web.json_response(current)
+            assert fields == {"signature": "新签名"}
             return web.json_response(profile(signature="新签名"))
         assert req.path == "/v1/accounts/a/profile"
         assert req.headers["Authorization"] == "Bearer synthetic-read-token"
@@ -144,6 +151,13 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     current["syncedAt"] = "2026-12-17T13:00:00Z"
     assert (await call())[1]["revision"] == info["revision"]
     original = info["editRevision"]
+    region = dict(country="CN", province="广东", city="深" * 22)
+    _, invalid = await call("patch", revision=original, fields={"region": region})
+    assert "64" in invalid["reason"]
+    region["city"] = "深圳"
+    _, rejected = await call("patch", revision=original, fields={"region": region})
+    assert "地区" in rejected["reason"] and "核对" not in rejected["reason"]
+    assert (await call())[1]["editRevision"] == original
     for name, value in (("avatarRevision", "2"), ("cover", {"available": True, "revision": "3"})):
         current[name] = value
         refreshed = (await call())[1]
@@ -154,6 +168,14 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     _, conflict = await call("patch", revision=original, fields={"signature": "新签名"})
     assert "reason" in conflict
     current["signature"] = ""
+    # Existing installations may have an unconfirmed write with no parameter digest.
+    key = next(iter(kv.data))
+    kv.data[key] = {"status": "needs_review", "action": "patch", "id": "legacy"}
+    for _ in range(2):
+        _, uncertain = await call("patch", revision=original, fields={"nickname": "新昵称"})
+        assert "reason" in uncertain and "核对" not in uncertain["reason"]
+    assert timed_out == [{"nickname": "新昵称"}]
+    assert "新昵称" not in str(kv.data)
     _, result = await call("patch", revision=original, fields={"signature": "新签名"})
     assert result == {"ok": True}
     info = (await call())[1]
@@ -171,11 +193,11 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     assert calls.count("/v1/accounts/a/profile/qr-code/reset") == 1
     assert "needs_review" in str(kv.data) and "小橘" not in str(kv.data)
     info = (await call())[1]
-    assert info["pending"]
+    _, saved = await call("patch", revision=info["editRevision"], fields={"signature": "新签名"})
+    assert saved == {"ok": True}
+    info = (await call())[1]
     assert (await call("reset", revision=info["revision"]))[1].get("reason")
     assert calls.count("/v1/accounts/a/profile/qr-code/reset") == 1
-    assert (await call("reviewed", revision=info["revision"]))[1]["ok"]
-    assert not (await call())[1]["pending"]
 
 
 @pytest.mark.parametrize(

@@ -14,7 +14,7 @@ from .native_client import MediaError, NativeAPIError, NativeClient, validate_im
 
 FIELDS = {"nickname", "signature", "patSuffix", "gender", "region"}
 MIN_VERSION = (4, 10, 0)
-REVIEW = "操作结果未确认，请先在微信核对，勿重复提交。"
+UNCONFIRMED = "暂时无法确认保存结果，请稍后刷新。"
 
 
 def digest(value):
@@ -29,7 +29,9 @@ def valid_patch(fields):
             if (
                 not isinstance(value, dict)
                 or value.keys() != {"country", "province", "city"}
-                or not all(isinstance(part, str) and len(part) <= 128 for part in value.values())
+                or not all(
+                    isinstance(part, str) and len(part.encode()) <= 64 for part in value.values()
+                )
             ):
                 return False
         elif not isinstance(value, str):
@@ -84,7 +86,6 @@ class ProfilePanel:
             "reset": set(),
             "patch": {"fields"},
             "upload": {"kind", "image"},
-            "reviewed": set(),
         }
         if not isinstance(action, str) or action not in params:
             raise LoginError("未知操作", 400)
@@ -126,17 +127,20 @@ class ProfilePanel:
         profile = public_profile(await client.own_profile(refresh=action == "sync"))
         key = "profile:" + digest([args["bot_id"], identity_hash(cfg), server, profile["username"]])
         record = await self.kv.get_kv_data(key, {})
-        pending = record.get("status") == "needs_review"
+        # Older panels used one account-wide flag. Keep uncertain resets protected
+        # without blocking unrelated edits or asking the user to clear a flag.
+        unresolved = dict(record.get("unresolved", {}))
+        if record.get("status") == "needs_review" and "unresolved" not in record:
+            unresolved[record["action"]] = record["id"]
         revision = digest([key, record, {k: v for k, v in profile.items() if k != "syncedAt"}])
         # Loading an avatar can change its cache revision while the form is open.
-        edit_revision = digest([key, record, {k: profile[k] for k in FIELDS}])
+        edit_revision = digest([key, {k: profile[k] for k in FIELDS}])
         if action in ("read", "sync"):
             return dict(
                 profile=profile,
                 editable=bool(admin and server and profile["username"]),
                 revision=revision,
                 editRevision=edit_revision,
-                pending=pending,
                 mode=cfg.profile_management_mode,
                 version=".".join(map(str, client.native_version or ())),
             )
@@ -148,14 +152,10 @@ class ProfilePanel:
             return image_result(await client.profile_image(action))
         if not server or not profile["username"]:
             return {"reason": "无法确认服务或账号身份。"}
-        if action == "reviewed" and pending:
-            await self.kv.put_kv_data(key, {**record, "status": "reviewed"})
-            return {"ok": True}
         async with NativeClient(cfg.api_url, cfg.account_id, admin) as writer:
             if action == "qr-code":
                 return image_result(await writer.profile_image(action))
-            if pending:
-                return {"reason": REVIEW}
+            operation = action
             if action == "upload":
                 if (
                     args["kind"] not in ("avatar", "cover")
@@ -165,12 +165,36 @@ class ProfilePanel:
                     raise ValueError
                 data = base64.b64decode(args["image"], validate=True)
                 validate_image_bytes(data)
+                operation = args["kind"] + ":" + hashlib.sha256(data).hexdigest()
             elif action == "patch":
-                if not valid_patch(args["fields"]):
-                    raise ValueError
+                fields = args["fields"]
+                if not valid_patch(fields):
+                    if isinstance(fields, dict) and "region" in fields:
+                        return {
+                            "reason": "地区格式无效，国家、省份、城市每项最多 64 个 UTF-8 字节。"
+                        }
+                    return {"reason": "请检查资料格式和长度。"}
+                operation = "patch:" + digest(fields)
             elif action != "reset":
                 raise ValueError
-            intent = dict(id=secrets.token_hex(16), action=action, status="needs_review")
+            if operation in unresolved:
+                if action == "reset":
+                    return {"reason": "上次重置结果未知，已避免重复重置。"}
+                if action != "patch" or not matches(await client.own_profile(refresh=True), fields):
+                    return {"reason": UNCONFIRMED}
+                previous_id = unresolved.pop(operation)
+                await self.kv.put_kv_data(
+                    key,
+                    dict(id=previous_id, action=action, status="success", unresolved=unresolved),
+                )
+                return {"ok": True}
+            intent_id = secrets.token_hex(16)
+            intent = dict(
+                id=intent_id,
+                action=action,
+                status="needs_review",
+                unresolved={**unresolved, operation: intent_id},
+            )
             await self.kv.put_kv_data(key, intent)
             result = {"ok": True}
             try:
@@ -179,9 +203,7 @@ class ProfilePanel:
                 elif action == "upload":
                     await writer.upload_profile_image(args["kind"], data)
                 else:
-                    changed = await writer.update_profile(args["fields"])
-                    if not matches(changed, args["fields"]):
-                        return {"reason": REVIEW}
+                    changed = await writer.update_profile(fields)
             except (NativeAPIError, MediaError) as error:
                 if isinstance(error, NativeAPIError) and error.status in (
                     400,
@@ -192,11 +214,31 @@ class ProfilePanel:
                     413,
                     422,
                 ):
-                    await self.kv.put_kv_data(key, {**intent, "status": "failed"})
+                    await self.kv.put_kv_data(
+                        key, {**intent, "status": "failed", "unresolved": unresolved}
+                    )
+                    if action == "patch" and error.status in (400, 422) and "region" in fields:
+                        return {"reason": "资料未通过校验，请检查国家、省份和城市等填写内容。"}
                     raise
-                if action != "patch" or not matches(
-                    await client.own_profile(refresh=True), args["fields"]
-                ):
-                    return {"reason": REVIEW}
-            await self.kv.put_kv_data(key, {**intent, "status": "success"})
+                if action != "patch":
+                    return {"reason": UNCONFIRMED}
+                changed = None
+            if action == "patch" and (changed is None or not matches(changed, fields)):
+                # A failed readback is not a rejected write. Keep its original intent.
+                try:
+                    latest = await client.own_profile(refresh=True)
+                except NativeAPIError:
+                    return {"reason": UNCONFIRMED}
+                if not matches(latest, fields):
+                    if changed is None:
+                        return {"reason": UNCONFIRMED}
+                    await self.kv.put_kv_data(
+                        key, {**intent, "status": "failed", "unresolved": unresolved}
+                    )
+                    if "region" in fields and latest.get("region") != fields["region"]:
+                        return {"reason": "微信未保存该地区，请调整地区或保留原值。"}
+                    return {"reason": "微信未保存全部修改，请检查填写内容。"}
+            await self.kv.put_kv_data(
+                key, {**intent, "status": "success", "unresolved": unresolved}
+            )
             return result

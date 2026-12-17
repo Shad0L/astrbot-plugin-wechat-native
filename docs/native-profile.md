@@ -11,7 +11,7 @@
 | GET | `read` | 首次读取或指定 `?refresh=true` 时从微信获取资料。 |
 | PATCH | `admin` | 用 JSON 提交一个或多个字段。接口不接收幂等键，重复请求会再次设置相同的值。 |
 
-[OwnProfilePatchInput 和 OwnProfileGender](https://github.com/thisnick/agent-wechat/blob/v4.10.0/interfaces/http/openapi.json) 允许修改昵称 `nickname`、性别 `gender`、地区 `region`、签名 `signature` 和拍一拍后缀 `patSuffix`。地区字段为 `country`、`province`、`city`。性别取值为 `unspecified`、`male` 或 `female`，设置后微信会忽略恢复为 `unspecified` 的请求。
+[OwnProfilePatchInput 和 OwnProfileGender](https://github.com/thisnick/agent-wechat/blob/v4.10.0/interfaces/http/openapi.json) 允许修改昵称 `nickname`、性别 `gender`、地区 `region`、签名 `signature` 和拍一拍后缀 `patSuffix`。地区字段为 `country`、`province`、`city`，每项按 [Native 协议限制](https://github.com/thisnick/agent-wechat/blob/v4.10.0/packages/native-client-rust/crates/wechat-protocol/src/own_profile.rs) 最多 64 个 UTF-8 字节。性别取值为 `unspecified`、`male` 或 `female`，设置后微信会忽略恢复为 `unspecified` 的请求。
 
 [OwnProfileView](https://github.com/thisnick/agent-wechat/blob/v4.10.0/interfaces/http/openapi.json) 还返回 `accountId`、`username`、`alias`、`patSuffixVersion`、`syncedAt`、`avatarAvailable`、`avatarRevision` 和 `cover`。头像和朋友圈封面图片分别从资料路径下的 `/avatar` 和 `/cover` 读取。未设置封面时返回 HTTP 404 和 `own_cover_not_set`。
 

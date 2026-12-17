@@ -63,7 +63,7 @@ class ConnectionView:
             return json_response({"reason": error.reason}, status_code=error.status,
                                  headers={"Cache-Control": "no-store"})
         except Exception:
-            return _json({"reason": "暂时无法确认操作结果，请刷新核对，勿重复提交。"})
+            return _json({"reason": "请求未完成，请稍后刷新。"})
 
     def _robots(self):
         # Read saved settings, including disabled/unstartable robots. Never use

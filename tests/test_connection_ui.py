@@ -832,7 +832,7 @@ def test_profile_tabs_and_private_edit(page):
         if (endpoint !== "connection/profile") return original(endpoint,args);
         window.calls.push([endpoint,args]);
         if(args.action === "patch") { Object.assign(profile,args.fields); return {ok:true}; }
-        return {profile,revision:"rev", editable:true,mode:"read",version:"4.10.0"};
+        return {profile,revision:"rev", editable:true,pending:true,mode:"read",version:"4.10.0"};
       };
     }""")
     start_check(page)
@@ -846,10 +846,18 @@ def test_profile_tabs_and_private_edit(page):
     page.wait_for_function("window.pendingChecks.length===2")
     complete(page, dict(health="online", state="connected", wechat_online=True), 1)
     expect(page.locator("#profile-name")).to_have_text("小橘")
+    expect(page.locator("#profile-notice")).to_be_empty(timeout=500)
+    expect(page.locator("#profile-review")).to_have_count(0)
     page.get_by_role("button", name="编辑个人资料").click()
+    city = page.get_by_label("城市", exact=True)
+    city.fill("深" * 22)
+    expect(page.get_by_text("保存修改")).to_be_disabled()
+    expect(page.locator("#dialog-error")).to_contain_text("64")
+    city.fill("   ")
     page.get_by_label("昵称", exact=True).fill("小北")
     page.get_by_text("保存修改").click()
     expect(page.locator("#profile-name")).to_have_text("小北")
+    expect(page.locator("#profile-toast")).to_have_text("保存成功")
     fields = page.evaluate("window.calls.find(c=>c[1].action==='patch')[1].fields")
     assert fields == {"nickname": "小北"}
     for width in (320, 1280):
@@ -921,8 +929,18 @@ def test_remote_profile_signal_preserves_draft(page):
     expect(page.get_by_text("保存修改")).to_be_disabled(timeout=500)
     page.keyboard.press("Escape")
     expect(page.get_by_text("放弃修改")).to_be_visible()
+    page.set_viewport_size({"width": 360, "height": 440})
+    page.locator("#close-profile").click()
+    expect(page.get_by_text("放弃修改")).to_be_in_viewport(timeout=500)
+    page.get_by_text("继续编辑").click()
+    expect(page.get_by_label("昵称", exact=True)).to_have_value("草稿")
+    page.get_by_role("button", name="取消").click()
+    page.evaluate("window.version=4")
+    page.clock.fast_forward(3000)
+    expect(page.get_by_text("放弃修改")).to_be_enabled(timeout=500)
     page.get_by_text("放弃修改").click()
-    expect(page.locator("#profile-name")).to_have_text("昵称3")
+    expect(page.locator("#profile-dialog")).to_be_hidden()
+    expect(page.locator("#profile-name")).to_have_text("昵称4")
 
 
 def test_avatar_refresh_does_not_block_profile_save(page):

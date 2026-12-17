@@ -181,7 +181,7 @@ export function createProfileView(bridge, select) {
           : next.revision !== info.revision;
         if (changed) {
           stale = true;
-          for (const button of body.querySelectorAll(".primary,.danger")) button.disabled = true;
+          for (const button of body.querySelectorAll(".profile-write")) button.disabled = true;
           error.textContent = "资料已变化，请保留草稿并关闭后重新核对。";
         }
         return;
@@ -231,9 +231,8 @@ export function createProfileView(bridge, select) {
 
   function render() {
     const p = info.profile;
-    const editable = info.editable && !info.pending;
-    notice.textContent = info.pending ? "上次操作结果未确认，请在微信核对后再继续。" :
-      info.editable ? "" : "只读模式，请检查 Admin Token 和 Native 服务身份。";
+    const editable = info.editable;
+    notice.textContent = editable ? "" : "只读模式，请检查 Admin Token 和 Native 服务身份。";
     byId("profile-name").textContent = p.nickname;
     byId("profile-alias").textContent = "微信号：" + (p.alias || "未设置");
     byId("profile-signature").textContent = p.signature;
@@ -245,7 +244,6 @@ export function createProfileView(bridge, select) {
     );
     for (const id of ["change-avatar", "change-cover", "edit-profile"]) byId(id).disabled = !editable;
     byId("personal-qr").disabled = !info.editable;
-    byId("profile-review").hidden = !info.pending || !info.editable;
     content.hidden = false;
   }
 
@@ -279,10 +277,12 @@ export function createProfileView(bridge, select) {
       const data = await call(action, fields);
       if (ticket !== epoch || id !== dialogId || !modal.open) return;
       if (data.image) qrDialog(data.image);
-      else if (data.ok) modal.close();
-      else error.textContent = data.reason || "请刷新核对结果。";
+      else if (data.ok) {
+        modal.close();
+        toast("保存成功");
+      } else error.textContent = data.reason || "保存失败，请稍后再试。";
     } catch {
-      if (id === dialogId) error.textContent = "请求失败，请关闭后刷新核对，勿重复提交。";
+      if (id === dialogId) error.textContent = "请求未完成，请稍后刷新。";
     } finally {
       if (ticket === epoch) {
         busy = false;
@@ -297,13 +297,13 @@ export function createProfileView(bridge, select) {
     const form = element("form");
     const inputs = {};
     const preview = element("small");
-    const save = button("保存修改", () => submit("patch", {fields: changes()}), "primary");
+    const save = button("保存修改", () => submit("patch", {fields: changes()}), "primary profile-write");
     const bytes = text => new TextEncoder().encode(text).length;
     const changes = () => {
       const fields = {};
       for (const key of Object.keys(labels)) {
         if (key === "region") {
-          const region = Object.fromEntries(Object.keys(regions).map(k => [k, inputs[k].value]));
+          const region = Object.fromEntries(Object.keys(regions).map(k => [k, inputs[k].value.trim()]));
           if (Object.keys(region).some(k => region[k] !== (p.region?.[k] || ""))) fields.region = region;
         } else if (inputs[key].value !== (p[key] || "")) fields[key] = inputs[key].value;
       }
@@ -332,8 +332,11 @@ export function createProfileView(bridge, select) {
       const sig = Array.from(inputs.signature.value).reduce((n,c) => n + (c.codePointAt(0) < 128 ? 1 : 2), 0);
       preview.textContent = "昵称 " + nick + "/64 字节 · 签名 " + sig + "/60 · 后缀 " + pat +
         "/16 字节。预览：朋友拍了拍我" + inputs.patSuffix.value;
-      dirty = Object.keys(changes()).length > 0;
-      save.disabled = stale || !dirty || !inputs.nickname.value.trim() || nick > 64 || pat > 16 || sig > 60;
+      const fields = changes();
+      const invalid = Object.keys(regions).find(k => bytes(fields.region?.[k] || "") > 64);
+      if (!stale) error.textContent = invalid ? regions[invalid] + "最多 64 个 UTF-8 字节。" : "";
+      dirty = Object.keys(fields).length > 0;
+      save.disabled = stale || !!invalid || !dirty || !inputs.nickname.value.trim() || nick > 64 || pat > 16 || sig > 60;
     };
     form.onsubmit = e => e.preventDefault();
     form.append(preview, actions(button("取消", requestClose), save));
@@ -350,9 +353,8 @@ export function createProfileView(bridge, select) {
     download.download = "wechat-qr." + src.split(";")[0].split("/")[1];
     const reset = button("重置二维码", () => {
       dialog("重置个人二维码？", element("p", "原有二维码将失效，已分享的旧码将无法继续使用。"),
-        actions(button("取消", () => modal.close()), button("确认重置", () => submit("reset"), "danger")));
-    }, "danger");
-    reset.disabled = info.pending;
+        actions(button("取消", () => modal.close()), button("确认重置", () => submit("reset"), "danger profile-write")));
+    }, "danger profile-write");
     dialog("我的二维码", img, actions(reset, download));
   }
 
@@ -371,7 +373,7 @@ export function createProfileView(bridge, select) {
       const image = canvas.toDataURL(face ? "image/png" : "image/jpeg", .94).split(",")[1];
       if (image.length > 13981016) error.textContent = "图片过大，请选择较小的图片。";
       else submit("upload", {kind, image});
-    }, "primary");
+    }, "primary profile-write");
     canvas.hidden = zoom.hidden = save.disabled = true;
     const id = dialog(face ? "更换头像" : "更换朋友圈封面",
       element("p", "选择或拖入 10 MiB 以内的图片，拖动调整位置。动图仅保留静态画面。"),
@@ -431,14 +433,17 @@ export function createProfileView(bridge, select) {
       modal.close();
       return;
     }
-    if (byId("discard-changes")) return;
-    const prompt = actions(
-      element("span", "尚有未保存的修改。"),
-      button("继续编辑", () => prompt.remove()),
-      button("放弃修改", () => modal.close(), "danger")
-    );
-    prompt.id = "discard-changes";
-    body.append(prompt);
+    let prompt = byId("discard-changes");
+    if (!prompt) {
+      prompt = actions(
+        element("span", "尚有未保存的修改。"),
+        button("继续编辑", () => prompt.remove()),
+        button("放弃修改", () => modal.close(), "danger")
+      );
+      prompt.id = "discard-changes";
+      body.append(prompt);
+    }
+    prompt.querySelector("button").focus({preventScroll: true});
     prompt.scrollIntoView({block: "nearest"});
   }
   modal.oncancel = event => { event.preventDefault(); requestClose(); };
@@ -448,15 +453,12 @@ export function createProfileView(bridge, select) {
   byId("sync-profile").onclick = () => load(true);
   byId("edit-profile").onclick = edit;
   byId("personal-qr").onclick = () => { dialog("我的二维码"); submit("qr-code"); };
-  byId("profile-review").onclick = () => dialog("已在微信核对结果？",
-    element("p", "确认后解除写入限制，不会重复上次操作。"),
-    actions(button("确认已核对", () => submit("reviewed"), "primary")));
   for (const [kind, parent] of Object.entries(images)) {
     byId("change-" + kind).onclick = () => photo(kind);
     parent.onclick = () => {
       const img = parent.querySelector("img");
       if (img.hasAttribute("src")) dialog(img.alt, img.cloneNode());
-      else if (info.editable && !info.pending) photo(kind);
+      else if (info.editable) photo(kind);
     };
   }
   document.addEventListener("visibilitychange", () => {

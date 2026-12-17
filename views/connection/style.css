@@ -1605,7 +1605,7 @@ article.profile-card { overflow: hidden; }
   color: var(--accent);
   border-color: var(--accent-border);
 }
-#account-view .danger, #account-view #profile-review { color: var(--danger); }
+#account-view .danger { color: var(--danger); }
 #profile-cover {
   height: clamp(150px,18vw,225px);
   position: relative;
