@@ -1489,8 +1489,8 @@ footer {
 .panel:has(#overview-tab[aria-pressed=true]) #login-panel { display: none; }
 .panel:has(#overview-tab[aria-pressed=true]) #connection-reason:not([hidden]) { display: flex; }
 #go-login { justify-self: start; }
-#profile-notice:empty, #dialog-error:empty { display: none; }
-#profile-notice, #dialog-error { color: var(--amber); overflow-wrap: anywhere; }
+#profile-notice:empty { display: none; }
+#profile-notice { color: var(--amber); overflow-wrap: anywhere; }
 .profile-card, #profile-dialog {
   min-width: 0;
   border: 1px solid var(--border);

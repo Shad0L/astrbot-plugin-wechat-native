@@ -95,8 +95,6 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
             if "nickname" in fields:
                 timed_out.append(fields)
                 return web.Response(status=504)
-            if "region" in fields:
-                return web.json_response(current)
             assert fields == {"signature": "新签名"}
             return web.json_response(profile(signature="新签名"))
         assert req.path == "/v1/accounts/a/profile"
@@ -151,12 +149,11 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     current["syncedAt"] = "2026-12-17T13:00:00Z"
     assert (await call())[1]["revision"] == info["revision"]
     original = info["editRevision"]
-    region = dict(country="CN", province="广东", city="深" * 22)
-    _, invalid = await call("patch", revision=original, fields={"region": region})
-    assert "64" in invalid["reason"]
-    region["city"] = "深圳"
+    assert "region" not in info["profile"]
+    region = dict(country="CN", province="广东", city="深圳")
     _, rejected = await call("patch", revision=original, fields={"region": region})
-    assert "地区" in rejected["reason"] and "核对" not in rejected["reason"]
+    assert "reason" in rejected and not kv.data
+    current["region"] = region
     assert (await call())[1]["editRevision"] == original
     for name, value in (("avatarRevision", "2"), ("cover", {"available": True, "revision": "3"})):
         current[name] = value
@@ -169,6 +166,7 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     assert "reason" in conflict
     current["signature"] = ""
     # Existing installations may have an unconfirmed write with no parameter digest.
+    assert (await call("patch", revision=original, fields={"signature": "新签名"}))[1]["ok"]
     key = next(iter(kv.data))
     kv.data[key] = {"status": "needs_review", "action": "patch", "id": "legacy"}
     for _ in range(2):
@@ -253,6 +251,7 @@ async def test_private_profile_tools(serve, tmp_path, mode, role, thread, count)
         assert len(req.func_tool.tools if req.func_tool else []) == count
         read = json.loads(await plugin.wechat_get_own_profile(event))
         assert read["ok"] == bool(count)
+        assert "region" not in read.get("profile", {})
         for _ in range(2):
             write = json.loads(await plugin.wechat_update_own_profile(event, nickname="小北"))
             assert write["ok"] == (count == 2)

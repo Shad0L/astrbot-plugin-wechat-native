@@ -12,7 +12,7 @@ from .connection_probe import identity_hash
 from .login_session import LoginError
 from .native_client import MediaError, NativeAPIError, NativeClient, validate_image_bytes
 
-FIELDS = {"nickname", "signature", "patSuffix", "gender", "region"}
+FIELDS = {"nickname", "signature", "patSuffix", "gender"}
 MIN_VERSION = (4, 10, 0)
 UNCONFIRMED = "暂时无法确认保存结果，请稍后刷新。"
 
@@ -25,16 +25,7 @@ def valid_patch(fields):
     if not isinstance(fields, dict) or not fields or fields.keys() - FIELDS:
         return False
     for name, value in fields.items():
-        if name == "region":
-            if (
-                not isinstance(value, dict)
-                or value.keys() != {"country", "province", "city"}
-                or not all(
-                    isinstance(part, str) and len(part.encode()) <= 64 for part in value.values()
-                )
-            ):
-                return False
-        elif not isinstance(value, str):
+        if not isinstance(value, str):
             return False
         elif name == "nickname" and (not value.strip() or len(value.encode()) > 64):
             return False
@@ -169,10 +160,6 @@ class ProfilePanel:
             elif action == "patch":
                 fields = args["fields"]
                 if not valid_patch(fields):
-                    if isinstance(fields, dict) and "region" in fields:
-                        return {
-                            "reason": "地区格式无效，国家、省份、城市每项最多 64 个 UTF-8 字节。"
-                        }
                     return {"reason": "请检查资料格式和长度。"}
                 operation = "patch:" + digest(fields)
             elif action != "reset":
@@ -217,8 +204,6 @@ class ProfilePanel:
                     await self.kv.put_kv_data(
                         key, {**intent, "status": "failed", "unresolved": unresolved}
                     )
-                    if action == "patch" and error.status in (400, 422) and "region" in fields:
-                        return {"reason": "资料未通过校验，请检查国家、省份和城市等填写内容。"}
                     raise
                 if action != "patch":
                     return {"reason": UNCONFIRMED}
@@ -235,8 +220,6 @@ class ProfilePanel:
                     await self.kv.put_kv_data(
                         key, {**intent, "status": "failed", "unresolved": unresolved}
                     )
-                    if "region" in fields and latest.get("region") != fields["region"]:
-                        return {"reason": "微信未保存该地区，请调整地区或保留原值。"}
                     return {"reason": "微信未保存全部修改，请检查填写内容。"}
             await self.kv.put_kv_data(
                 key, {**intent, "status": "success", "unresolved": unresolved}

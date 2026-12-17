@@ -58,7 +58,7 @@ for(let i=0;i<120;i++){
  const x=i*3.2, s=(.28+Math.abs(Math.sin(i*77))**4*2)*(1-x/390)
  for(const side of [0,1]) $('forest').insertAdjacentHTML('beforeend','<use href="#tree" transform="translate('+(side?1100-x:x)+' '+(118+x*(side?.31:.24)-34*s)+') scale('+s+')"/>')
 }
-const bots=[{data:['小橘','未设置','中国 · 广东 · 深圳','山里有风，消息有回音。','的脑袋'],alias:'orange_helper',mode:'仅查看'},{data:['小灰','男','中国 · 浙江 · 杭州','今天也要记得喝水。','的肩膀'],alias:'daily_helper',mode:'查看和修改'}]
+const bots=[{data:['小橘','未设置','山里有风，消息有回音。','的脑袋'],alias:'orange_helper',mode:'仅查看'},{data:['小灰','男','今天也要记得喝水。','的肩膀'],alias:'daily_helper',mode:'查看和修改'}]
 let b=bots[0],timer
 function note(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2400)}
 function leave(){return !$('edit').hidden||confirm('放弃未保存的资料修改？')}
@@ -69,14 +69,14 @@ function render(editing=false){
  const n=bots.indexOf(b)
  $('metrics').innerHTML=['本月接收消息','本月发送消息','活跃会话'].map((l,i)=>'<section>'+l+'<strong>'+[[12843,3572,82],[7894,1298,36]][n][i].toLocaleString()+'</strong></section>').join('')
  $('chart').innerHTML=[54,78,49,88,62,96,71].map(v=>'<div style="height:'+v+'%">'+v*(n?9:17)+'</div>').join('')
- $('nick').textContent=b.data[0];$('alias').textContent='微信号：'+b.alias;$('signature').textContent=b.data[3]
+ $('nick').textContent=b.data[0];$('alias').textContent='微信号：'+b.alias;$('signature').textContent=b.data[2]
  for(const [id,key] of [['avatar','face'],['scene','cover']]){
  const el=$(id);el.style.backgroundImage=b[key]?'url('+b[key]+')':'none';el.firstElementChild.style.display=b[key]?'none':'block';el.firstElementChild.style.filter=n?'hue-rotate(180deg)':''
  }
  $('edit').hidden=editing
  $('details').innerHTML=['账号 ID','机器人 ID','私聊管理','上次同步'].map((k,i)=>'<div class="row"><span class="label">'+k+'</span>'+['wxid_demo_0'+(n+1),'wechat_0'+(n+1),'<span class="badge">'+b.mode+'</span>','<span id="time">'+(b.time||'14:32:08')+'</span>'][i]+'</div>').join('')
  const f=$('profile');f.replaceChildren()
- ;['昵称','性别','地区','个性签名','拍一拍'].forEach((k,i)=>{
+ ;['昵称','性别','个性签名','拍一拍'].forEach((k,i)=>{
  const l=document.createElement('label');l.className='row';l.innerHTML='<span class="label">'+k+'</span>'
  const a=document.createElement(editing?(i===1?'select':'input'):'span')
  if(editing){if(i===1)for(const v of ['未设置','男','女']){const o=new Option(v,v);o.disabled=v==='未设置'&&b.data[1]!==v;a.add(o)}a.value=b.data[i];a.required=!i;a.name='field'+i}
@@ -86,7 +86,7 @@ function render(editing=false){
  if(editing){
  f.insertAdjacentHTML('beforeend','<small id="pat"></small><div class="actions"><button type="button" onclick="render()">取消</button><button class="primary" id="save">保存修改</button></div>')
  const values=()=>Array.from(new FormData(f).values(),v=>v.trim())
- f.oninput=()=>{const d=values();$('pat').textContent='预览：朋友拍了拍我'+d[4];$('save').disabled=!d[0]||d.every((v,i)=>v===b.data[i])};f.oninput()
+ f.oninput=()=>{const d=values();$('pat').textContent='预览：朋友拍了拍我'+d[3];$('save').disabled=!d[0]||d.every((v,i)=>v===b.data[i])};f.oninput()
  f.onsubmit=e=>{e.preventDefault();b.data=values();render();syncNow();note('资料已更新（仅本页）')}
  }
 }

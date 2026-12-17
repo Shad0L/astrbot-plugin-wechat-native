@@ -1,7 +1,6 @@
 const byId = id => document.getElementById(id);
-const labels = {nickname: "昵称", gender: "性别", region: "地区", signature: "个性签名", patSuffix: "拍一拍"};
+const labels = {nickname: "昵称", gender: "性别", signature: "个性签名", patSuffix: "拍一拍"};
 const genders = {unspecified: "未设置", male: "男", female: "女"};
-const regions = {country: "国家或地区", province: "省份", city: "城市"};
 
 function element(tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -27,6 +26,10 @@ function hideToast() {
 function toast(message, state = "success") {
   const node = byId("profile-toast");
   clearTimeout(toastTimer);
+  // Native modal dialogs sit above the rest of the document, regardless of z-index.
+  const modal = byId("profile-dialog");
+  const host = modal.open ? modal : byId("account-view");
+  if (node.parentElement !== host) host.append(node);
   node.dataset.state = state;
   node.hidden = false;
   node.textContent = message;
@@ -78,11 +81,10 @@ export function createProfileView(bridge, select) {
   const notice = byId("profile-notice");
   const modal = byId("profile-dialog");
   const body = byId("dialog-body");
-  const error = byId("dialog-error");
   const images = {avatar: byId("profile-avatar"), cover: byId("view-cover")};
   let online = false, login = false, epoch = 0, dialogId = 0;
   let info = null, busy = false, signal, checkingSignal = false;
-  let dirty = false, stale = false;
+  let stale = false;
 
   // The bridge supports request/response only. Watch the running adapter's
   // own-contact SSE counter without opening a second Native stream.
@@ -179,10 +181,10 @@ export function createProfileView(bridge, select) {
         const changed = body.querySelector("form")
           ? editRevision(next) !== editRevision(info)
           : next.revision !== info.revision;
-        if (changed) {
+        if (changed && !stale) {
           stale = true;
           for (const button of body.querySelectorAll(".profile-write")) button.disabled = true;
-          error.textContent = "资料已变化，请保留草稿并关闭后重新核对。";
+          toast("资料已变化，请保留草稿并关闭后重新核对。", "error");
         }
         return;
       }
@@ -236,7 +238,7 @@ export function createProfileView(bridge, select) {
     byId("profile-name").textContent = p.nickname;
     byId("profile-alias").textContent = "微信号：" + (p.alias || "未设置");
     byId("profile-signature").textContent = p.signature;
-    const fields = {...p, gender: genders[p.gender], region: Object.keys(regions).map(k => p.region?.[k]).filter(Boolean).join(" · ")};
+    const fields = {...p, gender: genders[p.gender]};
     byId("profile-fields").replaceChildren(...Object.entries(labels).map(([k, name]) => line(name, fields[k])));
     byId("profile-info").replaceChildren(
       line("微信号", p.alias, true), line("账号 ID", p.accountId, true),
@@ -249,9 +251,9 @@ export function createProfileView(bridge, select) {
 
   function dialog(title, ...items) {
     dialogId++;
-    stale = dirty = false;
+    stale = false;
     byId("dialog-title").textContent = title;
-    error.textContent = "";
+    hideToast();
     body.replaceChildren(...items);
     if (!modal.open) modal.showModal();
     return dialogId;
@@ -266,13 +268,13 @@ export function createProfileView(bridge, select) {
   async function submit(action, fields = {}) {
     if (stale) return;
     if (busy) {
-      error.textContent = "正在加载，请稍后再试。";
+      toast("正在加载，请稍后再试。", "error");
       return;
     }
     busy = true;
     const ticket = epoch, id = dialogId;
     body.inert = true;
-    error.textContent = "处理中…";
+    toast("处理中…", "loading");
     try {
       const data = await call(action, fields);
       if (ticket !== epoch || id !== dialogId || !modal.open) return;
@@ -280,9 +282,9 @@ export function createProfileView(bridge, select) {
       else if (data.ok) {
         modal.close();
         toast("保存成功");
-      } else error.textContent = data.reason || "保存失败，请稍后再试。";
+      } else toast(data.reason || "保存失败，请稍后再试。", "error");
     } catch {
-      if (id === dialogId) error.textContent = "请求未完成，请稍后刷新。";
+      if (id === dialogId && modal.open) toast("请求未完成，请稍后刷新。", "error");
     } finally {
       if (ticket === epoch) {
         busy = false;
@@ -302,10 +304,7 @@ export function createProfileView(bridge, select) {
     const changes = () => {
       const fields = {};
       for (const key of Object.keys(labels)) {
-        if (key === "region") {
-          const region = Object.fromEntries(Object.keys(regions).map(k => [k, inputs[k].value.trim()]));
-          if (Object.keys(region).some(k => region[k] !== (p.region?.[k] || ""))) fields.region = region;
-        } else if (inputs[key].value !== (p[key] || "")) fields[key] = inputs[key].value;
+        if (inputs[key].value !== (p[key] || "")) fields[key] = inputs[key].value;
       }
       return fields;
     };
@@ -323,9 +322,7 @@ export function createProfileView(bridge, select) {
       form.append(row);
     }
     for (const [key, name] of Object.entries(labels)) {
-      if (key === "region") {
-        for (const [k, label] of Object.entries(regions)) add(k, label, p.region?.[k]);
-      } else add(key, name, p[key]);
+      add(key, name, p[key]);
     }
     form.oninput = () => {
       const nick = bytes(inputs.nickname.value), pat = bytes(inputs.patSuffix.value);
@@ -333,13 +330,12 @@ export function createProfileView(bridge, select) {
       preview.textContent = "昵称 " + nick + "/64 字节 · 签名 " + sig + "/60 · 后缀 " + pat +
         "/16 字节。预览：朋友拍了拍我" + inputs.patSuffix.value;
       const fields = changes();
-      const invalid = Object.keys(regions).find(k => bytes(fields.region?.[k] || "") > 64);
-      if (!stale) error.textContent = invalid ? regions[invalid] + "最多 64 个 UTF-8 字节。" : "";
-      dirty = Object.keys(fields).length > 0;
-      save.disabled = stale || !!invalid || !dirty || !inputs.nickname.value.trim() || nick > 64 || pat > 16 || sig > 60;
+      if (!stale) hideToast();
+      const dirty = Object.keys(fields).length > 0;
+      save.disabled = stale || !dirty || !inputs.nickname.value.trim() || nick > 64 || pat > 16 || sig > 60;
     };
     form.onsubmit = e => e.preventDefault();
-    form.append(preview, actions(button("取消", requestClose), save));
+    form.append(preview, actions(button("取消", () => modal.close()), save));
     dialog("编辑个人资料", form);
     form.oninput();
   }
@@ -371,7 +367,7 @@ export function createProfileView(bridge, select) {
     zoom.min = "1"; zoom.max = "3"; zoom.step = "0.01";
     const save = button("确认更换", () => {
       const image = canvas.toDataURL(face ? "image/png" : "image/jpeg", .94).split(",")[1];
-      if (image.length > 13981016) error.textContent = "图片过大，请选择较小的图片。";
+      if (image.length > 13981016) toast("图片过大，请选择较小的图片。", "error");
       else submit("upload", {kind, image});
     }, "primary profile-write");
     canvas.hidden = zoom.hidden = save.disabled = true;
@@ -382,21 +378,20 @@ export function createProfileView(bridge, select) {
       const source = file.files[0];
       canvas.hidden = zoom.hidden = save.disabled = true;
       if (!source || source.size > 10485760 || !file.accept.split(",").includes(source.type)) {
-        error.textContent = "请检查图片大小和格式。";
+        toast("请检查图片大小和格式。", "error");
         return;
       }
       let img;
       try {
         img = await createImageBitmap(source);
       } catch {
-        error.textContent = "无法读取图片。";
+        if (dialogId === id && modal.open) toast("无法读取图片。", "error");
         return;
       }
       if (dialogId !== id || file.files[0] !== source) return;
-      error.textContent = "";
+      hideToast();
       canvas.hidden = zoom.hidden = false;
       save.disabled = stale;
-      dirty = true;
       zoom.value = "1";
       const w = canvas.width, h = canvas.height;
       let x = 0, y = 0, last;
@@ -423,31 +418,13 @@ export function createProfileView(bridge, select) {
   }
 
   modal.onclose = () => {
+    if (modal.contains(byId("profile-toast"))) hideToast();
     dialogId++;
     body.replaceChildren();
     body.inert = false;
     if (info && online && !account.hidden) load();
   };
-  function requestClose() {
-    if (!dirty || body.inert) {
-      modal.close();
-      return;
-    }
-    let prompt = byId("discard-changes");
-    if (!prompt) {
-      prompt = actions(
-        element("span", "尚有未保存的修改。"),
-        button("继续编辑", () => prompt.remove()),
-        button("放弃修改", () => modal.close(), "danger")
-      );
-      prompt.id = "discard-changes";
-      body.append(prompt);
-    }
-    prompt.querySelector("button").focus({preventScroll: true});
-    prompt.scrollIntoView({block: "nearest"});
-  }
-  modal.oncancel = event => { event.preventDefault(); requestClose(); };
-  byId("close-profile").onclick = requestClose;
+  byId("close-profile").onclick = () => modal.close();
   byId("overview-tab").onclick = () => showAccount(false);
   byId("go-login").onclick = byId("account-tab").onclick = () => showAccount(true);
   byId("sync-profile").onclick = () => load(true);

@@ -849,11 +849,9 @@ def test_profile_tabs_and_private_edit(page):
     expect(page.locator("#profile-notice")).to_be_empty(timeout=500)
     expect(page.locator("#profile-review")).to_have_count(0)
     page.get_by_role("button", name="编辑个人资料").click()
-    city = page.get_by_label("城市", exact=True)
-    city.fill("深" * 22)
-    expect(page.get_by_text("保存修改")).to_be_disabled()
-    expect(page.locator("#dialog-error")).to_contain_text("64")
-    city.fill("   ")
+    expect(page.locator("#profile-fields")).not_to_contain_text("地区", timeout=500)
+    for label in ("国家或地区", "省份", "城市"):
+        expect(page.get_by_label(label, exact=True)).to_have_count(0)
     page.get_by_label("昵称", exact=True).fill("小北")
     page.get_by_text("保存修改").click()
     expect(page.locator("#profile-name")).to_have_text("小北")
@@ -924,23 +922,12 @@ def test_remote_profile_signal_preserves_draft(page):
     page.get_by_label("昵称", exact=True).fill("草稿")
     page.evaluate("window.version=3")
     page.clock.fast_forward(3000)
-    expect(page.locator("#dialog-error")).to_contain_text("资料已变化")
+    expect(page.locator("#profile-toast")).to_contain_text("资料已变化")
     expect(page.get_by_label("昵称", exact=True)).to_have_value("草稿")
     expect(page.get_by_text("保存修改")).to_be_disabled(timeout=500)
     page.keyboard.press("Escape")
-    expect(page.get_by_text("放弃修改")).to_be_visible()
-    page.set_viewport_size({"width": 360, "height": 440})
-    page.locator("#close-profile").click()
-    expect(page.get_by_text("放弃修改")).to_be_in_viewport(timeout=500)
-    page.get_by_text("继续编辑").click()
-    expect(page.get_by_label("昵称", exact=True)).to_have_value("草稿")
-    page.get_by_role("button", name="取消").click()
-    page.evaluate("window.version=4")
-    page.clock.fast_forward(3000)
-    expect(page.get_by_text("放弃修改")).to_be_enabled(timeout=500)
-    page.get_by_text("放弃修改").click()
-    expect(page.locator("#profile-dialog")).to_be_hidden()
-    expect(page.locator("#profile-name")).to_have_text("昵称4")
+    expect(page.locator("#profile-dialog")).to_be_hidden(timeout=500)
+    expect(page.locator("#profile-name")).to_have_text("昵称3")
 
 
 def test_avatar_refresh_does_not_block_profile_save(page):
@@ -965,7 +952,7 @@ def test_avatar_refresh_does_not_block_profile_save(page):
     expect(save).to_be_enabled()
     page.evaluate("window.version=2")
     page.clock.fast_forward(3000)
-    expect(page.locator("#dialog-error")).to_be_empty(timeout=500)
+    expect(page.locator("#profile-toast")).to_be_hidden(timeout=500)
     expect(save).to_be_enabled(timeout=500)
     save.click()
     assert page.evaluate("window.patch.revision") == "text1"
@@ -1040,3 +1027,36 @@ def test_profile_icons_copy_and_sync_toast(page):
     page.evaluate("window.finishSync({reason:'同步失败'})")
     expect(toast).to_contain_text("同步失败")
     expect(page.locator("#profile-name")).to_have_text("小北")
+
+
+def test_profile_save_error_toast_and_direct_close(page):
+    page.clock.install()
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("""() => {
+      window.AstrBotPluginView.apiPost = async (_,args) => {
+        if (args.action === "patch") return {reason:"微信未保存修改，请检查填写内容。"};
+        if (args.action === "signal") return {signal:1};
+        return {profile:{nickname:"小橘",gender:"male",region:{},cover:{}},
+                revision:"rev",editable:true};
+      };
+    }""")
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.locator("#account-tab").click()
+    page.locator("#edit-profile").click()
+    signature = page.get_by_label("个性签名", exact=True)
+    signature.fill("新签名")
+    page.get_by_text("保存修改").click()
+    toast = page.locator("#profile-dialog #profile-toast")
+    expect(toast).to_contain_text("微信未保存修改", timeout=500)
+    expect(toast).to_be_in_viewport()
+    expect(signature).to_have_value("新签名")
+    page.clock.fast_forward(4000)
+    expect(toast).to_be_hidden()
+    page.get_by_role("button", name="取消").click()
+    expect(page.locator("#profile-dialog")).to_be_hidden()
+    page.locator("#edit-profile").click()
+    expect(signature).to_have_value("")
+    signature.fill("另一条签名")
+    page.locator("#close-profile").click()
+    expect(page.locator("#profile-dialog")).to_be_hidden()
