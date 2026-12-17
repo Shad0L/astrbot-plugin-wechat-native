@@ -239,7 +239,18 @@ export function createProfileView(bridge, select) {
     byId("profile-alias").textContent = "微信号：" + (p.alias || "未设置");
     byId("profile-signature").textContent = p.signature;
     const fields = {...p, gender: genders[p.gender]};
-    byId("profile-fields").replaceChildren(...Object.entries(labels).map(([k, name]) => line(name, fields[k])));
+    const rows = Object.entries(labels).map(([key, name]) => {
+      const row = line(name, fields[key]);
+      if (key === "signature" && editable) {
+        const generate = button("", generateSignature, "profile-icon signature-generate");
+        generate.title = "AI 生成并保存签名";
+        generate.setAttribute("aria-label", generate.title);
+        generate.append(byId("signature-icon").content.cloneNode(true));
+        row.append(generate);
+      }
+      return row;
+    });
+    byId("profile-fields").replaceChildren(...rows);
     byId("profile-info").replaceChildren(
       line("微信号", p.alias, true), line("账号 ID", p.accountId, true),
       line("机器人 ID", select.value, true), line("Native 版本", info.version || "未知")
@@ -296,6 +307,51 @@ export function createProfileView(bridge, select) {
     }
   }
 
+  async function generateSignature(event) {
+    if (!info?.editable) return;
+    if (busy) {
+      toast("资料加载中，请稍后再试。", "error");
+      return;
+    }
+    const trigger = event.currentTarget;
+    const ticket = epoch;
+    const botId = select.value;
+    busy = true;
+    trigger.disabled = true;
+    byId("edit-profile").disabled = byId("sync-profile").disabled = true;
+    toast("正在生成签名…", "loading");
+    let saving = false;
+    try {
+      const draft = await bridge.apiPost("connection/profile", {bot_id: botId, action: "signature"});
+      if (ticket !== epoch || botId !== select.value) return;
+      if (!draft.signature) {
+        toast(draft.reason || "生成失败，请稍后再试。", "error");
+        return;
+      }
+      if (draft.signature === info.profile.signature) {
+        toast("生成的签名与当前相同，未修改。");
+        return;
+      }
+      saving = true;
+      toast("正在保存签名…", "loading");
+      const result = await call("patch", {fields: {signature: draft.signature}});
+      if (ticket !== epoch) return;
+      if (result.ok) toast("签名已更新");
+      else toast(result.reason || "签名保存失败", "error");
+    } catch {
+      if (ticket === epoch) {
+        toast(saving ? "未能确认保存结果，正在刷新资料。" : "生成失败，请稍后再试。", "error");
+      }
+    } finally {
+      if (ticket === epoch) {
+        busy = false;
+        trigger.disabled = false;
+        byId("edit-profile").disabled = byId("sync-profile").disabled = false;
+        if (saving) load();
+      }
+    }
+  }
+
   function edit() {
     const p = info.profile;
     const form = element("form");
@@ -310,39 +366,6 @@ export function createProfileView(bridge, select) {
       }
       return fields;
     };
-    function signatureButton(field) {
-      const generate = button("✧ AI 生成", async () => {
-        const original = field.value;
-        const id = dialogId;
-        generate.disabled = true;
-        generate.textContent = "生成中…";
-        try {
-          const data = await bridge.apiPost("connection/profile", {
-            bot_id: select.value, action: "signature"
-          });
-          if (!modal.open || id !== dialogId || stale || body.inert) return;
-          if (field.value !== original) {
-            toast("已保留你手动输入的签名");
-            return;
-          }
-          if (!data.signature) {
-            toast(data.reason || "生成失败，请稍后再试。", "error");
-            return;
-          }
-          field.value = data.signature;
-          form.oninput();
-          field.focus();
-        } catch {
-          if (modal.open && id === dialogId && !stale) toast("生成失败，请稍后再试。", "error");
-        } finally {
-          generate.disabled = stale;
-          generate.textContent = "✧ AI 生成";
-        }
-      }, "profile-write signature-generate");
-      generate.setAttribute("aria-label", "生成签名");
-      generate.title = "使用 AstrBot 默认对话模型生成签名，仅填入草稿";
-      return generate;
-    }
     function add(key, label, value) {
       const row = element("div", "", "profile-line");
       const caption = element("label", label);
@@ -357,7 +380,6 @@ export function createProfileView(bridge, select) {
       field.id = "profile-input-" + key;
       caption.htmlFor = field.id;
       row.append(caption, field);
-      if (key === "signature") row.append(signatureButton(field));
       form.append(row);
     }
     for (const [key, name] of Object.entries(labels)) {

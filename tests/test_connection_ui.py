@@ -1063,8 +1063,8 @@ def test_profile_save_error_toast_and_direct_close(page):
     expect(page.locator("#profile-dialog")).to_be_hidden()
 
 
-def test_generated_signature_is_an_editable_draft(page):
-    open_view(page, [{"id": "native-1"}])
+def test_generated_signature_saves_from_profile_only(page):
+    open_view(page, [{"id": "native-1"}, {"id": "native-2"}])
     page.evaluate("""() => {
       const profile = {nickname:"小橘",gender:"male",signature:"原签名",cover:{}};
       window.AstrBotPluginView.apiPost = async (_, args) => {
@@ -1072,38 +1072,48 @@ def test_generated_signature_is_an_editable_draft(page):
         if (args.action === "signature") return new Promise(resolve => window.finish = resolve);
         if (args.action === "patch") { Object.assign(profile,args.fields); return {ok:true}; }
         if (args.action === "signal") return {signal:1};
-        return {profile, revision:"rev", editable:true};
+        return {profile, revision:"rev", editRevision:"text", editable:args.bot_id==="native-1"};
       };
     }""")
     start_check(page)
     complete(page, dict(health="online", state="connected", wechat_online=True))
     page.locator("#account-tab").click()
+    generate = page.locator("#profile-fields").get_by_role("button", name="AI 生成并保存签名")
+    expect(generate.locator("svg")).to_be_visible(timeout=800)
     page.locator("#edit-profile").click()
+    expect(page.locator("#profile-dialog button", has_text="生成")).to_have_count(0)
     field = page.get_by_label("个性签名", exact=True)
-    generate = page.get_by_role("button", name="生成签名", exact=True)
-    generate.click(timeout=1200)
+    field.fill("手动修改")
+    page.get_by_text("保存修改").click()
+    expect(page.locator("#profile-signature")).to_have_text("手动修改")
+    page.evaluate("window.calls=[]")
+    generate.click()
     expect(generate).to_be_disabled()
     assert page.evaluate("window.calls.at(-1)[1]") == {"bot_id": "native-1", "action": "signature"}
     page.evaluate("window.finish({signature:'清晨，街角有面包香。'})")
-    expect(field).to_have_value("清晨，街角有面包香。")
-    expect(page.get_by_text("保存修改")).to_be_enabled()
-    assert not page.evaluate("window.calls.some(c => c[1].action === 'patch')")
-    generate.click()
-    field.fill("手动修改")
-    page.evaluate("window.finish({signature:'迟到的结果'})")
-    expect(generate).to_be_enabled()
-    expect(field).to_have_value("手动修改")
+    expect(page.locator("#profile-signature")).to_have_text("清晨，街角有面包香。")
+    expect(page.locator("#profile-fields")).to_contain_text("清晨，街角有面包香。")
+    expect(page.locator("#profile-dialog")).to_be_hidden()
+    patches = "window.calls.filter(c => c[1].action === 'patch').map(c => c[1])"
+    assert page.evaluate(patches) == [
+        {
+            "action": "patch",
+            "bot_id": "native-1",
+            "revision": "text",
+            "fields": {"signature": "清晨，街角有面包香。"},
+        }
+    ]
     generate.click()
     page.evaluate("window.finish({reason:'生成失败'})")
     expect(page.locator("#profile-toast")).to_have_text("生成失败")
-    expect(field).to_have_value("手动修改")
-    page.get_by_text("保存修改").click()
-    expect(page.locator("#profile-signature")).to_have_text("手动修改")
+    expect(page.locator("#profile-signature")).to_have_text("清晨，街角有面包香。")
     page.set_viewport_size({"width": 320, "height": 600})
-    page.locator("#edit-profile").click()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     generate.click()
-    page.keyboard.press("Escape")
-    page.locator("#edit-profile").click()
-    page.evaluate("window.finish({signature:'已关闭弹窗的结果'})")
-    expect(field).to_have_value("手动修改")
-    assert page.locator("#profile-dialog").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.locator("#robot-select").select_option("native-2")
+    page.wait_for_function("window.pendingChecks.length === 2")
+    complete(page, dict(health="online", state="connected", wechat_online=True), 1)
+    expect(page.locator("#profile-name")).to_have_text("小橘")
+    page.evaluate("window.finish({signature:'迟到的结果'})")
+    expect(generate).to_have_count(0)
+    assert len(page.evaluate(patches)) == 1
