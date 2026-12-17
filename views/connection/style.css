@@ -1549,25 +1549,12 @@ article.profile-card { overflow: hidden; }
 #account-view .profile-icon:hover:enabled { background: var(--accent-soft); color: var(--accent); }
 #account-view #change-avatar {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: -9px;
+  bottom: -9px;
   background: transparent;
-  border-radius: 50%;
-  color: white;
+  color: var(--muted);
 }
-#change-avatar svg {
-  width: 28px;
-  height: 28px;
-  padding: 6px;
-  fill: currentColor;
-  stroke: none;
-  background: rgb(15 23 42 / 55%);
-  backdrop-filter: blur(5px);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 24%);
-}
-#change-avatar:hover:enabled svg,
-#change-avatar:focus-visible svg { background: rgb(15 23 42 / 74%); }
+#account-view #change-avatar:is(:hover, :focus-visible):enabled { color: var(--accent); }
 #profile-toast {
   position: fixed;
   z-index: 10;
@@ -1637,6 +1624,9 @@ article.profile-card { overflow: hidden; }
   flex: none;
   margin-top: -54px;
 }
+#profile-avatar {
+  mask: radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), transparent 14px, black 15px);
+}
 #account-view #profile-avatar {
   display: block;
   width: 110px;
@@ -1669,8 +1659,7 @@ article.profile-card { overflow: hidden; }
   .profile-identity { flex-wrap: wrap; gap: 12px; }
   #profile-fields { grid-auto-rows: auto; }
   #account-view #profile-avatar { width: 80px; height: 80px; border-radius: 17px; }
-  #account-view #change-avatar { right: 3px; bottom: 3px; }
-  #change-avatar svg { width: 24px; height: 24px; padding: 5px; }
+  #change-avatar svg { width: 16px; height: 16px; }
   #personal-qr { width: 100%; }
   #profile-name { font-size: 19px; }
 }
