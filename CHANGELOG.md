@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.17 — 2026-12-17
+
+- Move QR code login to the Account Management tab. When WeChat requires login, the Dashboard opens this tab automatically. Usage statistics remain available in the overview.
+- On Native v4.10.0 or later, Dashboard administrators can edit the account’s nickname, gender, signature and Tickle suffix, change the avatar and Moments cover, and view, download or reset the personal QR code. Changes made on other devices refresh automatically. [Account management](docs/features.md#微信账号管理native-v4100)
+- Click the refresh icon beside the signature to generate a new one with AstrBot’s default chat model and save it directly to WeChat. The editor still supports manual changes.
+- Enable `wechat_get_own_profile` and `wechat_update_own_profile` in administrator private chats with `profile_management_mode`. The default is `disabled`. Choose `read` for viewing or `edit` for viewing and editing. Profile changes and personal QR codes require a separate Admin Token.
+- Clarify the settings for receiving and sending photo albums.
+
 ## 0.4.16 — 2026-12-16
 
 - Combine up to nine photos into one AstrBot event. In private chats, consecutive photos wait two seconds after the last arrival, including when only one photo is sent. In groups, only photos from the same sender and Native album are combined. Set `receive_albums` to `false` to process photos individually.
