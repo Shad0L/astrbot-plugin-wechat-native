@@ -26,7 +26,7 @@
 经核对当前锁定依赖（[requirements-dev.txt](../requirements-dev.txt) 中的 AstrBot v4.30.0）及最新 `AstrBotDevs/AstrBot` v4.30.5 源码：
 
 - **`@filter.command` 支持 `@filter.permission_type`**：命令处理器通过 `@filter.permission_type(filter.PermissionType.ADMIN)` 限制仅 AstrBot 管理员触发，应继续用于本插件的管理/运维命令。
-- **`@filter.llm_tool` 不支持 `permission_type`**：v4.30.5 的 `register_llm_tool` 仍只读取 `registering_agent` 参数，传入 `permission_type=...` 会被**静默忽略**（上游 Issue [AstrBotDevs/AstrBot#8947](https://github.com/AstrBotDevs/AstrBot/issues/8947) 仍为 open）。
+- **`@filter.llm_tool` 权限注册能力目前尚未实现**：截至 `v4.30.5`，`register_llm_tool` 尚未实现 `permission_type` 解析（仍只读取 `registering_agent`），传入 `permission_type=...` 会被**静默忽略**；上游 Issue [AstrBotDevs/AstrBot#8947](https://github.com/AstrBotDevs/AstrBot/issues/8947) 仍处于 open 未合入状态。在 AstrBot 正式实现并升级锁定版本前，不得按装饰器权限注册的方式编写或规划 LLM 工具权限；即便未来上游实现，也只能表达 AstrBot 管理员身份，仍不能替代本插件的 `wechat_action_admins` 白名单、会话边界与请求前隐藏。
 - **禁止把 `@filter.permission_type` 叠在 `@filter.llm_tool` 上**：`register_permission_type` 注册的是 `EventType.AdapterMessageEvent` 过滤器。若写在 `@filter.llm_tool` 下方，会把工具方法误注册成无命令匹配的全局消息处理器，拦截普通用户的正常对话；若写在上方，AstrBot 的 `filter_tools` 与 `call_local_llm_tool` 均不会检查 LLM 工具上的 `event_filters`。
 - **WebUI 工具权限面板无法替代插件鉴权与隐藏**：v4.30.5 的 `FuncToolManager`（`_PermissionGuardedTool`）所有插件工具默认权限为 `"member"`，只能在 WebUI 手动配置，且仅在**模型调用工具后**拒绝执行，**不会在请求前隐藏工具定义**，也无法表达 `wechat_action_admins` 白名单和群/私聊会话隔离。
 
@@ -45,7 +45,7 @@
 
 ### 3.2 `@filter.llm_tool` 全量工具权限归类（38 个）
 
-本插件严格区分 **AstrBot 管理员**（`event.is_admin()`）与 **微信操作管理员名单**（`wechat_action_admins`），两者在配置上可以不重合。下表省略工具名的 `wechat_` 前缀，全部不使用 `permission_type`：
+本插件严格区分 **AstrBot 管理员**（`event.is_admin()`）与 **微信操作管理员名单**（`wechat_action_admins`），两者在配置上可以不重合。因 AstrBot 尚未实现 LLM 工具的权限注册（详见第 2.2 节），以下全部 38 个工具均不写 `permission_type`，而是由 `on_llm_request` 与执行入口共同保障权限与可见性（下表省略 `wechat_` 前缀）：
 
 | 权限级别 | 数量 | 工具列表 | 附加前提与实现位置 |
 | --- | --- | --- | --- |
