@@ -128,16 +128,21 @@ class ProfilePanel:
         record = await self.kv.get_kv_data(key, {})
         pending = record.get("status") == "needs_review"
         revision = digest([key, record, {k: v for k, v in profile.items() if k != "syncedAt"}])
+        # Loading an avatar can change its cache revision while the form is open.
+        edit_revision = digest([key, record, {k: profile[k] for k in FIELDS}])
         if action in ("read", "sync"):
             return dict(
                 profile=profile,
                 editable=bool(admin and server and profile["username"]),
                 revision=revision,
+                editRevision=edit_revision,
                 pending=pending,
                 mode=cfg.profile_management_mode,
                 version=".".join(map(str, client.native_version or ())),
             )
-        if revision != args["revision"]:
+        if revision != args["revision"] and not (
+            action == "patch" and edit_revision == args["revision"]
+        ):
             return {"reason": "账号或资料已变化，请刷新后核对。"}
         if action in ("avatar", "cover"):
             return image_result(await client.profile_image(action))

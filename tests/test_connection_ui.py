@@ -846,7 +846,7 @@ def test_profile_tabs_and_private_edit(page):
     page.wait_for_function("window.pendingChecks.length===2")
     complete(page, dict(health="online", state="connected", wechat_online=True), 1)
     expect(page.locator("#profile-name")).to_have_text("小橘")
-    page.get_by_text("编辑", exact=True).click()
+    page.get_by_role("button", name="编辑个人资料").click()
     page.get_by_label("昵称", exact=True).fill("小北")
     page.get_by_text("保存修改").click()
     expect(page.locator("#profile-name")).to_have_text("小北")
@@ -923,3 +923,102 @@ def test_remote_profile_signal_preserves_draft(page):
     expect(page.get_by_text("放弃修改")).to_be_visible()
     page.get_by_text("放弃修改").click()
     expect(page.locator("#profile-name")).to_have_text("昵称3")
+
+
+def test_avatar_refresh_does_not_block_profile_save(page):
+    page.clock.install()
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("""() => {
+      window.version = 1;
+      window.AstrBotPluginView.apiPost = async (_, args) => {
+        if (args.action === "signal") return {signal: window.version};
+        if (args.action === "patch") { window.patch = args; return {ok:true}; }
+        return {profile:{nickname:"小橘", gender:"male", region:{}, cover:{},
+                         avatarRevision:String(window.version)},
+                revision:String(window.version), editRevision:"text1", editable:true};
+      };
+    }""")
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.locator("#account-tab").click()
+    page.locator("#edit-profile").click()
+    page.get_by_label("昵称", exact=True).fill("小北")
+    save = page.get_by_text("保存修改")
+    expect(save).to_be_enabled()
+    page.evaluate("window.version=2")
+    page.clock.fast_forward(3000)
+    expect(page.locator("#dialog-error")).to_be_empty(timeout=500)
+    expect(save).to_be_enabled(timeout=500)
+    save.click()
+    assert page.evaluate("window.patch.revision") == "text1"
+    assert page.evaluate("window.patch.fields") == {"nickname": "小北"}
+
+
+def test_profile_icons_copy_and_sync_toast(page):
+    page.clock.install()
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("""() => {
+      Object.defineProperty(navigator, "clipboard", {value:{
+        writeText: async () => {throw new Error("blocked")}
+      }});
+      document.execCommand = command => {
+        if (command !== "copy") return false;
+        window.copied = window.getSelection().toString();
+        return true;
+      };
+      window.AstrBotPluginView.apiPost = async (_,args) => {
+        if (args.action === "sync") return new Promise(resolve => window.finishSync = resolve);
+        return {profile:{nickname:"小橘",alias:"orange",gender:"male",region:{},cover:{}},
+                revision:"rev",editable:true};
+      };
+    }""")
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.locator("#account-tab").click()
+    expect(page.locator("#profile-info .profile-line")).to_have_count(4, timeout=700)
+    for label in ("管理权限", "私聊管理", "上次同步"):
+        expect(page.locator("#profile-info")).not_to_contain_text(label)
+    copy = page.get_by_role("button", name="复制微信号")
+    expect(copy.locator("svg")).to_be_visible(timeout=1000)
+    expect(page.locator("#edit-profile svg")).to_be_visible()
+    expect(page.locator("#change-avatar svg")).to_be_visible()
+    for width in (320, 1180):
+        page.set_viewport_size({"width": width, "height": 800})
+        avatar = page.locator("#profile-avatar").bounding_box()
+        camera = page.locator("#change-avatar").bounding_box()
+        for axis, size in (("x", "width"), ("y", "height")):
+            edge = avatar[axis] + avatar[size]
+            assert edge - camera[size] <= camera[axis] + camera[size] / 2 <= edge
+    copy.click()
+    assert page.evaluate("window.copied") == "orange"
+    toast = page.locator("#profile-toast")
+    expect(toast).to_contain_text("已复制")
+    expect(copy).to_have_text("")
+    page.evaluate("document.execCommand = () => false")
+    copy.click()
+    expect(toast).to_contain_text("已选中内容")
+    assert page.evaluate("window.getSelection().toString()") == "orange"
+    expect(copy.locator("svg")).to_be_visible()
+    page.evaluate("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    page.get_by_role("button", name="复制机器人 ID").click()
+    assert page.evaluate("window.copied") == "native-1"
+    expect(toast).to_contain_text("已复制")
+    sync = page.get_by_role("heading", name="账号信息").get_by_role(
+        "button", name="从微信同步资料"
+    )
+    expect(sync.locator("svg")).to_be_visible(timeout=1000)
+    expect(sync).to_have_text("")
+    sync.click()
+    expect(sync).to_be_disabled()
+    expect(toast).to_contain_text("正在同步")
+    expect(page.locator("#profile-notice")).to_be_empty()
+    page.evaluate("window.finishSync({profile:{nickname:'小北'},revision:'2',editable:true})")
+    expect(toast).to_contain_text("同步成功")
+    expect(page.locator("#profile-name")).to_have_text("小北")
+    expect(page.locator("#profile-notice")).to_be_empty()
+    page.clock.fast_forward(4000)
+    expect(toast).to_be_hidden()
+    page.locator("#sync-profile").click()
+    page.evaluate("window.finishSync({reason:'同步失败'})")
+    expect(toast).to_contain_text("同步失败")
+    expect(page.locator("#profile-name")).to_have_text("小北")

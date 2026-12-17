@@ -2,7 +2,6 @@ const byId = id => document.getElementById(id);
 const labels = {nickname: "昵称", gender: "性别", region: "地区", signature: "个性签名", patSuffix: "拍一拍"};
 const genders = {unspecified: "未设置", male: "男", female: "女"};
 const regions = {country: "国家或地区", province: "省份", city: "城市"};
-const modes = {disabled: "关闭", read: "仅查看", edit: "查看和修改"};
 
 function element(tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -18,18 +17,55 @@ function button(text, onclick, className) {
   return node;
 }
 
+let toastTimer;
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  byId("profile-toast").hidden = true;
+}
+
+function toast(message, state = "success") {
+  const node = byId("profile-toast");
+  clearTimeout(toastTimer);
+  node.dataset.state = state;
+  node.hidden = false;
+  node.textContent = message;
+  if (state !== "loading") toastTimer = setTimeout(hideToast, state === "error" ? 3500 : 2200);
+}
+
+async function copyValue(target) {
+  try {
+    await navigator.clipboard.writeText(target.textContent);
+    return true;
+  } catch {
+    // Embedded views may block the Clipboard API but allow a selection copy.
+    if (!target.isConnected) return false;
+    const selection = window.getSelection();
+    selection.selectAllChildren(target);
+    try {
+      if (!document.execCommand("copy")) return false;
+      selection.removeAllRanges();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 function line(name, value, copy = false) {
   const row = element("div", "", "profile-line");
-  row.append(element("span", name), element("span", value || "未设置"));
+  const target = element("span", value || "未设置");
+  row.append(element("span", name), target);
   if (copy && value) {
-    const copyButton = button("复制", async () => {
-      try {
-        await navigator.clipboard.writeText(value);
-        copyButton.textContent = "已复制";
-      } catch {
-        copyButton.textContent = "请手动复制";
-      }
-    }, "copy");
+    const copyButton = button("", async () => {
+      const copied = await copyValue(target);
+      if (!target.isConnected) return;
+      if (copied) toast(name + "已复制");
+      else toast("浏览器限制了剪贴板访问，已选中内容", "error");
+    }, "profile-icon copy");
+    copyButton.title = "复制" + name;
+    copyButton.setAttribute("aria-label", copyButton.title);
+    copyButton.append(byId("copy-icon").content.cloneNode(true));
     row.append(copyButton);
   }
   return row;
@@ -67,9 +103,15 @@ export function createProfileView(bridge, select) {
   }
   setInterval(checkSignal, 3000);
 
+  function editRevision(data) {
+    return data.editRevision ?? data.revision;
+  }
+
   function call(action, fields = {}) {
     const params = {bot_id: select.value, action, ...fields};
-    if (!["read", "sync"].includes(action)) params.revision = info.revision;
+    if (!["read", "sync"].includes(action)) {
+      params.revision = action === "patch" ? editRevision(info) : info.revision;
+    }
     return bridge.apiPost("connection/profile", params);
   }
 
@@ -84,8 +126,10 @@ export function createProfileView(bridge, select) {
   }
 
   function clear() {
+    hideToast();
     epoch++;
     busy = false;
+    byId("sync-profile").disabled = false;
     info = null;
     signal = undefined;
     modal.close();
@@ -115,18 +159,27 @@ export function createProfileView(bridge, select) {
     if (busy || !online || account.hidden || document.hidden) return;
     const ticket = ++epoch;
     busy = true;
+    byId("sync-profile").disabled = true;
     if (!info) notice.textContent = "正在读取微信资料…";
-    if (sync) notice.textContent = "正在从微信同步资料…";
+    if (sync) toast("正在同步微信资料…", "loading");
     try {
       const next = await call(sync ? "sync" : "read");
       if (ticket !== epoch) return;
       if (!next.profile) {
+        if (sync) {
+          toast(next.reason || "同步失败，请稍后重试", "error");
+          return;
+        }
         clear();
         notice.textContent = next.reason || "未获取资料，请检查管理员权限。";
         return;
       }
+      if (sync) toast("微信资料同步成功");
       if (modal.open) {
-        if (next.revision !== info.revision) {
+        const changed = body.querySelector("form")
+          ? editRevision(next) !== editRevision(info)
+          : next.revision !== info.revision;
+        if (changed) {
           stale = true;
           for (const button of body.querySelectorAll(".primary,.danger")) button.disabled = true;
           error.textContent = "资料已变化，请保留草稿并关闭后重新核对。";
@@ -136,7 +189,6 @@ export function createProfileView(bridge, select) {
       const previous = info;
       info = next;
       render();
-      if (sync) notice.textContent = "资料已同步。" + notice.textContent;
       const assets = [];
       for (const [kind, parent] of Object.entries(images)) {
         const img = parent.querySelector("img");
@@ -157,15 +209,21 @@ export function createProfileView(bridge, select) {
       }
       const results = await Promise.allSettled(assets);
       if (ticket === epoch && results.some(r => r.status === "rejected")) {
-        notice.textContent += " 图片读取失败，请检查媒体权限或刷新重试。";
+        if (sync) toast("资料已同步，部分图片读取失败", "error");
+        else notice.textContent += " 图片读取失败，请检查媒体权限或刷新重试。";
       }
     } catch {
       if (ticket !== epoch) return;
+      if (sync) {
+        toast("同步失败，请检查管理员权限和 Native 连接", "error");
+        return;
+      }
       clear();
       notice.textContent = "读取失败，请检查 Dashboard 管理员权限和 Native 连接。";
     } finally {
       if (ticket === epoch) {
         busy = false;
+        byId("sync-profile").disabled = false;
         if (signal === undefined) checkSignal();
       }
     }
@@ -183,9 +241,7 @@ export function createProfileView(bridge, select) {
     byId("profile-fields").replaceChildren(...Object.entries(labels).map(([k, name]) => line(name, fields[k])));
     byId("profile-info").replaceChildren(
       line("微信号", p.alias, true), line("账号 ID", p.accountId, true),
-      line("机器人 ID", select.value, true), line("Native 版本", info.version || "未知"),
-      line("管理权限", editable ? "可编辑" : "只读"), line("私聊管理", modes[info.mode]),
-      line("上次同步", p.syncedAt ? new Date(p.syncedAt).toLocaleString("zh-CN") : "未获取")
+      line("机器人 ID", select.value, true), line("Native 版本", info.version || "未知")
     );
     for (const id of ["change-avatar", "change-cover", "edit-profile"]) byId(id).disabled = !editable;
     byId("personal-qr").disabled = !info.editable;

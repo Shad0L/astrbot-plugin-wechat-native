@@ -70,6 +70,7 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
 
     calls = []
     version = "4.7.1"
+    current = profile()
 
     async def native(req):
         calls.append(req.path)
@@ -93,7 +94,7 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
             return web.json_response(profile(signature="新签名"))
         assert req.path == "/v1/accounts/a/profile"
         assert req.headers["Authorization"] == "Bearer synthetic-read-token"
-        return web.json_response(profile())
+        return web.json_response(current)
 
     token = tmp_path / "admin"
     bot = robot(await serve(native), admin_token_file=str(token))
@@ -140,7 +141,20 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     assert qr["image"].startswith("data:image/png;") and "SECRET" not in str(qr)
     _, invalid = await call("patch", revision=info["revision"], fields={"username": "another"})
     assert "reason" in invalid
-    _, result = await call("patch", revision=info["revision"], fields={"signature": "新签名"})
+    current["syncedAt"] = "2026-12-17T13:00:00Z"
+    assert (await call())[1]["revision"] == info["revision"]
+    original = info["editRevision"]
+    for name, value in (("avatarRevision", "2"), ("cover", {"available": True, "revision": "3"})):
+        current[name] = value
+        refreshed = (await call())[1]
+        assert refreshed["revision"] != info["revision"]
+        assert refreshed["editRevision"] == original
+        info = refreshed
+    current["signature"] = "其他设备修改"
+    _, conflict = await call("patch", revision=original, fields={"signature": "新签名"})
+    assert "reason" in conflict
+    current["signature"] = ""
+    _, result = await call("patch", revision=original, fields={"signature": "新签名"})
     assert result == {"ok": True}
     info = (await call())[1]
     _, result = await call(
