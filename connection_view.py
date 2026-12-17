@@ -9,7 +9,7 @@ from astrbot.api.web import json_response, request
 from .config import PLUGIN_ID, NativeConfig
 from .connection_probe import probe_connection, saved_robots
 from .login_session import LoginError
-from .own_profile import ProfilePanel
+from .own_profile import ProfilePanel, generate_signature
 from .panel_analytics import (
     ThreadNameCache,
     merge_panel_data,
@@ -50,6 +50,8 @@ class ConnectionView:
                         if r["id"] == values.get("bot_id")), None)
             if not bot:
                 raise LoginError("请选择已启用的机器人", 404)
+            if values.get("action") == "signature" and set(values) == {"action", "bot_id"}:
+                return _json(await generate_signature(self.context))
             if values.get("action") == "signal" and set(values) == {"action", "bot_id"}:
                 adapter = self.context.get_platform_inst(bot["id"])
                 config = NativeConfig.from_dict(bot)

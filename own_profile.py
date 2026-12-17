@@ -38,6 +38,31 @@ def valid_patch(fields):
     return True
 
 
+async def generate_signature(context):
+    # The Dashboard has no chat session. Use the default provider without account data.
+    theme = secrets.choice(("清晨的街道", "风和云", "夜里的灯", "周末散步", "日常小事", "好奇心"))
+    try:
+        async with asyncio.timeout(20):
+            provider = await context.get_current_chat_provider_id("")
+            response = await context.llm_generate(
+                chat_provider_id=provider,
+                prompt=(
+                    f"以「{theme}」为灵感，写一句自然、有画面感的中文微信个性签名。"
+                    "不超过 24 个字，只输出一行签名正文，不要标题、引号、编号、解释或标签。"
+                ),
+            )
+    except TimeoutError:
+        return {"reason": "生成超时，请稍后再试。"}
+    except Exception:
+        return {"reason": "无法生成签名，请检查 AstrBot 的默认对话模型。"}
+    text = getattr(response, "completion_text", None)
+    value = text.strip() if isinstance(text, str) else ""
+    if (not value or not value.isprintable() or len(value.splitlines()) != 1
+            or not valid_patch({"signature": value})):
+        return {"reason": "生成的签名不符合微信要求，请重新生成。"}
+    return {"signature": value}
+
+
 def matches(profile, fields):
     return all(profile.get(k) == v for k, v in fields.items())
 

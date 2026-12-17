@@ -1061,3 +1061,49 @@ def test_profile_save_error_toast_and_direct_close(page):
     signature.fill("另一条签名")
     page.locator("#close-profile").click()
     expect(page.locator("#profile-dialog")).to_be_hidden()
+
+
+def test_generated_signature_is_an_editable_draft(page):
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("""() => {
+      const profile = {nickname:"小橘",gender:"male",signature:"原签名",cover:{}};
+      window.AstrBotPluginView.apiPost = async (_, args) => {
+        window.calls.push(["profile", args]);
+        if (args.action === "signature") return new Promise(resolve => window.finish = resolve);
+        if (args.action === "patch") { Object.assign(profile,args.fields); return {ok:true}; }
+        if (args.action === "signal") return {signal:1};
+        return {profile, revision:"rev", editable:true};
+      };
+    }""")
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.locator("#account-tab").click()
+    page.locator("#edit-profile").click()
+    field = page.get_by_label("个性签名", exact=True)
+    generate = page.get_by_role("button", name="生成签名", exact=True)
+    generate.click(timeout=1200)
+    expect(generate).to_be_disabled()
+    assert page.evaluate("window.calls.at(-1)[1]") == {"bot_id": "native-1", "action": "signature"}
+    page.evaluate("window.finish({signature:'清晨，街角有面包香。'})")
+    expect(field).to_have_value("清晨，街角有面包香。")
+    expect(page.get_by_text("保存修改")).to_be_enabled()
+    assert not page.evaluate("window.calls.some(c => c[1].action === 'patch')")
+    generate.click()
+    field.fill("手动修改")
+    page.evaluate("window.finish({signature:'迟到的结果'})")
+    expect(generate).to_be_enabled()
+    expect(field).to_have_value("手动修改")
+    generate.click()
+    page.evaluate("window.finish({reason:'生成失败'})")
+    expect(page.locator("#profile-toast")).to_have_text("生成失败")
+    expect(field).to_have_value("手动修改")
+    page.get_by_text("保存修改").click()
+    expect(page.locator("#profile-signature")).to_have_text("手动修改")
+    page.set_viewport_size({"width": 320, "height": 600})
+    page.locator("#edit-profile").click()
+    generate.click()
+    page.keyboard.press("Escape")
+    page.locator("#edit-profile").click()
+    page.evaluate("window.finish({signature:'已关闭弹窗的结果'})")
+    expect(field).to_have_value("手动修改")
+    assert page.locator("#profile-dialog").evaluate("el => el.scrollWidth <= el.clientWidth")

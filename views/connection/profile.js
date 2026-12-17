@@ -310,8 +310,42 @@ export function createProfileView(bridge, select) {
       }
       return fields;
     };
+    function signatureButton(field) {
+      const generate = button("✧ AI 生成", async () => {
+        const original = field.value;
+        const id = dialogId;
+        generate.disabled = true;
+        generate.textContent = "生成中…";
+        try {
+          const data = await bridge.apiPost("connection/profile", {
+            bot_id: select.value, action: "signature"
+          });
+          if (!modal.open || id !== dialogId || stale || body.inert) return;
+          if (field.value !== original) {
+            toast("已保留你手动输入的签名");
+            return;
+          }
+          if (!data.signature) {
+            toast(data.reason || "生成失败，请稍后再试。", "error");
+            return;
+          }
+          field.value = data.signature;
+          form.oninput();
+          field.focus();
+        } catch {
+          if (modal.open && id === dialogId && !stale) toast("生成失败，请稍后再试。", "error");
+        } finally {
+          generate.disabled = stale;
+          generate.textContent = "✧ AI 生成";
+        }
+      }, "profile-write signature-generate");
+      generate.setAttribute("aria-label", "生成签名");
+      generate.title = "使用 AstrBot 默认对话模型生成签名，仅填入草稿";
+      return generate;
+    }
     function add(key, label, value) {
-      const row = element("label", "", "profile-line");
+      const row = element("div", "", "profile-line");
+      const caption = element("label", label);
       const field = element(key === "gender" ? "select" : "input");
       if (key === "gender") {
         for (const [v, name] of Object.entries(genders)) {
@@ -320,7 +354,10 @@ export function createProfileView(bridge, select) {
       }
       field.value = value || "";
       inputs[key] = field;
-      row.append(element("span", label), field);
+      field.id = "profile-input-" + key;
+      caption.htmlFor = field.id;
+      row.append(caption, field);
+      if (key === "signature") row.append(signatureButton(field));
       form.append(row);
     }
     for (const [key, name] of Object.entries(labels)) {

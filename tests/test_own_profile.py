@@ -62,9 +62,74 @@ async def test_native_profile(serve):
     ]
 
 
-async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monkeypatch):
+def profile_api(ctx):
     from astrbot.api.web import PluginRequest, bind_request_context
     from starlette.requests import Request
+
+    path = "/astrbot_plugin_wechat_native/connection/profile"
+    (handler,) = [
+        h for p, h, methods, _ in ctx.registered_web_apis if p == path and methods == ["POST"]
+    ]
+
+    async def call(action="read", username="admin", **fields):
+        async def receive():
+            body = dict(bot_id="native-1", action=action, **fields)
+            return {"type": "http.request", "body": json.dumps(body).encode()}
+
+        req = Request(
+            dict(type="http", method="POST", path=path, headers=[], query_string=b""), receive
+        )
+        with bind_request_context(PluginRequest(req, username=username)):
+            response = await handler()
+        assert response.headers["cache-control"] == "no-store"
+        return response.status_code, json.loads(response.body)
+
+    return call
+
+
+async def test_generate_signature_is_admin_only_and_does_not_write(serve, monkeypatch):
+    from types import SimpleNamespace
+
+    from test_connection_recovery import robot
+    from test_connection_view import plugin
+
+    calls = []
+
+    async def native(req):
+        calls.append(req.method)
+        return web.Response(status=500)
+
+    bot = robot(await serve(native))
+    _, ctx = plugin([bot])
+    ctx._config["dashboard"] = {"username": "admin"}
+    call = profile_api(ctx)
+    responses = iter(["  山风替我翻了一页。  ", "长" * 31, "第一条\n第二条"])
+
+    async def provider(umo):
+        return "default"
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        text = next(responses, None)
+        if text is None:
+            raise TimeoutError
+        return SimpleNamespace(completion_text=text)
+
+    monkeypatch.setattr(ctx, "get_current_chat_provider_id", provider)
+    monkeypatch.setattr(ctx, "llm_generate", generate)
+    assert (await call("signature", username="viewer"))[0] == 403
+    assert (await call("signature", prompt="自定义指令"))[0] == 400
+    assert calls == []
+    assert await call("signature") == (200, {"signature": "山风替我翻了一页。"})
+    assert len(calls) == 1 and calls[0]["chat_provider_id"] == "default"
+    assert set(calls[0]) == {"chat_provider_id", "prompt"}
+    assert "synthetic-read-token" not in str(calls)
+    for _ in range(3):
+        _, failure = await call("signature")
+        assert failure.get("reason") and "signature" not in failure
+
+
+async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monkeypatch):
     from test_connection_recovery import MemoryKV, robot
     from test_connection_view import plugin
 
@@ -108,24 +173,7 @@ async def test_profile_panel_permissions_and_reset_replay(serve, tmp_path, monke
     monkeypatch.setattr(plugin_obj, "get_kv_data", kv.get_kv_data)
     monkeypatch.setattr(plugin_obj, "put_kv_data", kv.put_kv_data)
     ctx._config["dashboard"] = {"username": "admin"}
-    path = "/astrbot_plugin_wechat_native/connection/profile"
-    (handler,) = [
-        h for p, h, methods, _ in ctx.registered_web_apis if p == path and methods == ["POST"]
-    ]
-
-    async def call(action="read", username="admin", **fields):
-        async def receive():
-            body = dict(bot_id="native-1", action=action, **fields)
-            return {"type": "http.request", "body": json.dumps(body).encode()}
-
-        req = Request(
-            dict(type="http", method="POST", path=path, headers=[], query_string=b""), receive
-        )
-        with bind_request_context(PluginRequest(req, username=username)):
-            response = await handler()
-        assert response.headers["cache-control"] == "no-store"
-        return response.status_code, json.loads(response.body)
-
+    call = profile_api(ctx)
     assert (await call(username=None))[0] == 401
     assert (await call(username="viewer"))[0] == 403
     bot["enable"] = False
