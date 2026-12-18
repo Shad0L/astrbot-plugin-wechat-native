@@ -82,9 +82,10 @@ class ToolError(Exception):
         self.reason = reason
 
 
-def hide_tools(req, names):
-    """Filter this request without mutating AstrBot's shared tools."""
-    tools = [tool for tool in req.func_tool.tools if tool.name not in names]
+def hide_tools(req, items):
+    """Remove only these tool objects without mutating AstrBot's shared tools."""
+    removed = {id(tool) for tool in items}
+    tools = [tool for tool in req.func_tool.tools if id(tool) not in removed]
     req.func_tool = ToolSet(tools) if tools else None
 
 
@@ -388,7 +389,7 @@ def context(
     if adapter.loop_guard.blocked(thread):
         raise ToolError("not_available", "loop_cooldown")
     is_group = thread.endswith("@chatroom")
-    if (friends or account_admin) and is_group:
+    if (friends or account_admin) and (is_group or thread.endswith("@im.chatroom")):
         raise ToolError("permission_denied")
     if group and not is_group:
         raise ToolError("not_in_group_chat")

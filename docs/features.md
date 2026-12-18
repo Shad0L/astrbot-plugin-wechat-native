@@ -13,6 +13,43 @@
 
 </details>
 
+## 私聊和群聊工具推荐
+
+**只需要日常问答时，私聊和群聊都可以不启用任何 `wechat_*` 工具。** 建议给客服、管理员私聊和群聊分别配置 AstrBot 人格，按下表选择需要的工具。下表只列本插件的工具，日历、知识库、业务查询等按实际需要另配。
+
+在 **AstrBot 人格**中选择可用工具，在 **WeChat Native 机器人配置**中开启对应功能。机器人开关由使用该实例的会话共享。插件还会按当前会话和发送者权限筛选工具，勾选工具不会授予管理员权限。版本和凭据要求见[机器人配置](configuration.md#当前聊天工具配置)及各功能说明。
+
+### 私聊
+
+| 场景 | 建议启用的工具 | 机器人配置与使用建议 |
+| --- | --- | --- |
+| 客服、普通问答 | 默认不选。需要解读用户发来的名片时加 `wechat_read_contact_card` | 读名片需 `enable_contact_cards`。无需翻查旧消息时，不给人格开放历史查询 |
+| 熟人聊天 | `wechat_find_stickers`、`wechat_send_sticker` | 开启 `enable_stickers`，先查找再发送。想让机器人拍一拍对方可加 `wechat_send_pat` |
+| 个人助理 | `wechat_get_recent_messages`、`wechat_search_messages` | 开启 `enable_history_tools`。前者回顾最近对话，后者按关键词查记录。需要读公众号正文再加 `wechat_read_article` |
+| AstrBot 管理员查通讯录、找群 | `wechat_list_contacts`、`wechat_get_contact_details`、`wechat_search_groups` | 查联系人开启 `enable_friend_requests`，找群开启 `enable_history_tools`。只查询时无需启用发送或通过好友申请的工具 |
+| AstrBot 管理员处理好友申请 | `wechat_list_friend_requests`、`wechat_accept_friend_request` | 开启 `enable_friend_requests`，通过申请还需管理 Token。只看待处理列表时选第一个即可 |
+
+管理员私聊也建议按任务选工具。例如，整理公众号文章并保存到微信收藏，只需给人格选 `wechat_read_article` 和 `wechat_save_favorite_note`，开启 `enable_history_tools`、`enable_wechat_actions` 并配置管理 Token。需要回读时再加 `wechat_get_favorite_note`。仅起草文案时，无需启用[发布朋友圈](#发布和删除朋友圈native-v430)或[修改账号资料](#微信账号管理native-v4100)的工具。
+
+### 群聊
+
+建议先用 `allowed_groups` 指定允许回复的群，并设置 `group_reply_mode: mention`，让群成员真正 @机器人后再交互。下表按用途组合，只有需要对应功能时才加选。
+
+| 场景 | 建议启用的工具 | 机器人配置与使用建议 |
+| --- | --- | --- |
+| 大群、公开答疑群 | 默认不选。需要解读公众号文章时只加 `wechat_read_article` | 读正文需 `enable_history_tools`。同一开关也控制历史和成员查询，建议在人格中排除这两类工具 |
+| 工作群、项目群 | `wechat_search_messages`、`wechat_get_recent_messages` | 开启 `enable_history_tools`，用于查决议、回顾讨论。若只需手动[总结群聊](#群聊摘要)，开启 `enable_group_summary` 即可，无需这两个工具 |
+| 协作群点名提醒 | `wechat_list_group_members`、`wechat_mention_member` | 开启 `enable_history_tools` 供模型查找成员。若上下文已有目标成员的真实 `username`，可只选后者，无需开启历史查询 |
+| 活动群、报名群 | `wechat_group_note_stats`，需要发起接龙再加 `wechat_start_group_note` | 两者都要求真正 @机器人，即使在 `all` 模式下也一样。统计接龙无需开启历史查询 |
+| 兴趣群、朋友群 | `wechat_find_stickers`、`wechat_send_sticker`，按需加 `wechat_send_pat` | 表情需 `enable_stickers`。想分享已有歌曲页链接时，加 `wechat_send_music_card` 并开启 `enable_music_cards` |
+| 群管理 | 改群名选 `wechat_rename_group`，发公告选 `wechat_publish_group_announcement`，需要清空时再加 `wechat_clear_group_announcement` | 开启 `enable_wechat_actions`，配置 `wechat_action_admins` 和管理 Token。机器人账号还需具备相应的微信群权限 |
+
+**群管理有三处容易误配。**
+
+- AstrBot 管理员身份不会自动获得群管理权限。将获授权者的微信 `senderId` 填入 `wechat_action_admins`。改群名、发公告等操作获授权后不会二次确认。
+- `wechat_set_my_group_nickname` 修改的是机器人在本群的昵称。开启写操作后，允许与机器人交互的普通群成员也能发起。想固定机器人昵称时，请从群聊人格中排除该工具。
+- 只需撤回机器人自己的消息时，私聊或群聊均可单独选 `wechat_recall_own_message`。需开启 `enable_wechat_actions` 并配置 `wechat_action_admins`，无需管理 Token 或历史查询。详见[当前聊天工具](#当前聊天工具native-v151)。
+
 ## 微信账号管理（Native v4.10.0）
 
 在 **WeChat Native 面板 → 账号管理** 选择已启用的机器人。未认证时面板会打开扫码登录，切回数据概览可点「前往登录」。旧版 Native 保留登录和统计功能。

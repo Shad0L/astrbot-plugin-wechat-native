@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.18 — 2026-12-18
+
+- Filter all 38 WeChat tools by chat type, enabled features and sender permissions before each model request. Shorter tool descriptions also reduce context usage. Existing tool names and parameters stay the same.
+- Keep tools from other plugins available when they share a name with a hidden WeChat tool. Outside WeChat, only authorized scheduled jobs can access the Moments publishing tool.
+- Reject friend and account administration requests from `@im.chatroom` groups. Handle revoked Moments permissions correctly after a plugin reload.
+- Add [tool recommendations for private and group chats](docs/features.md#私聊和群聊工具推荐) with AstrBot persona settings and the corresponding WeChat Native switches for 11 common scenarios.
+
 ## 0.4.17 — 2026-12-17
 
 - Move QR code login to the Account Management tab. When WeChat requires login, the Dashboard opens this tab automatically. Usage statistics remain available in the overview.

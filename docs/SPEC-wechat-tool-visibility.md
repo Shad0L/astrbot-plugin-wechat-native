@@ -1,6 +1,6 @@
 # 微信工具可见性与上下文成本优化
 
-**状态：待评审，尚未决定实施。** 先测量当前版本的工具定义和工具结果占用，再逐阶段评估。本文已有基于源码与锁定版 AstrBot SDK 的静态核查结果，但尚无在线/离线模型实测 Token 数据，三个阶段可独立决定是否推进。
+**状态：P0（方案 B）与 P1（描述精简）已完成实施与模拟验收，P2 尚未实施；在线模型与实机验收待执行。** 实施与验收记录见 [verification-wechat-tool-visibility.md](verification-wechat-tool-visibility.md)。本文包含基于源码与锁定版 AstrBot SDK 的静态核查及字节对比，但尚无在线模型实测 Token 数据，后续阶段可独立决定是否推进。
 
 ## 1. 用户体验与目标
 
@@ -12,7 +12,7 @@
 
 ## 2. 当前实现与 AstrBot 权限机制约束
 
-### 2.1 插件现状
+### 2.1 实施前基线（36dae28）
 
 [main.py](../main.py) 实际声明了 **38 个** `@filter.llm_tool` 工具（对应 [test_tool_contract.py](../tests/test_tool_contract.py) 的契约集合）和 **15 个** `@filter.command` 命令；共有 **11 个** `@filter.on_llm_request` 钩子，其中 **10 个**用于工具可见性筛选（覆盖 28 个工具，剩余 10 个尚未纳入请求级过滤），`attach_pdf_text` 独立负责 PDF 文本注入。名片和音乐钩子还会直接处理部分明确请求。
 
@@ -79,8 +79,8 @@
 ## 4. 请求处理约束
 
 1. **工具归属与对象级过滤**：从当前请求已有的工具集合开始，只移除确定属于本插件且不适用的工具（以工具对象身份及 `handler_module_path == __name__` 等绑定信息判定归属，同时兼容单测未绑定对象与插件重载后类代际识别，禁止仅按工具名删除）。保留其他插件的同名工具、对象和相对顺序；`hide_tools` 须改为按工具对象或明确归属过滤。不得补回上游已移除的工具、激活已停用工具（`tool.active is False` 统一保留为不可用/移除，不予激活）或修改共享注册表。空集合沿用 AstrBot 现有表示（`None`）。
-2. **非微信事件短路与零 warning 日志**：先确认工具归属，并在调用 `tool_support.context()` 前显式使用 `is_native_event(event)` 短路，**禁止非微信事件进入 `context()` 产生 `logger.warning` 噪声**（同步修正 `scope_group_management_tools` 与 `scope_music_cards`）。复用插件重载后的事件归属判定。普通非微信事件隐藏本插件全部工具。受信定时任务按 [moments.py](../moments.py) 的 `available_moment_tools` 判定，仅可保留发布朋友圈，不能删除或开放其他微信工具。
-3. **准入边界（`probability` 与 `@im.chatroom`）**：沿用私聊开关、用户和群白名单、群回复模式、真实 @、会话隔离、撤回和循环冷却规则。注意 `tool_support.context()` 本身校验 `disabled`、`allowed_groups` 和 `mention`，不单独拦截 `probability`——`probability` 模式下不扩大准入依赖上游未唤醒群消息不进入 `on_llm_request`（[article_tools.py](../article_tools.py) 保留其 `is_wake or has_real_mention` 校验）。同时保持各模块对企微群 `@im.chatroom` 的现有排除逻辑（`context()` 仅以 `@chatroom` 判群，名片/文章/音乐/个人资料/收藏/朋友圈显式排除 `@im.chatroom`），过滤不得放宽其范围。过滤不唤醒会话，不得扫描对话关键词、引用内容或历史消息来决定工具集合。
+2. **非微信事件短路与零 warning 日志**：先确认工具归属，并在调用 `tool_support.context()` 前显式使用 `is_native_event(event)` 短路，**禁止非微信事件进入 `context()` 产生 `logger.warning` 噪声**（覆盖群管理和音乐工具）。复用插件重载后的事件归属判定。普通非微信事件隐藏本插件全部工具。受信定时任务按 [moments.py](../moments.py) 的 `available_moment_tools` 判定，仅可保留发布朋友圈，不能删除或开放其他微信工具。
+3. **准入边界（`probability` 与 `@im.chatroom`）**：沿用私聊开关、用户和群白名单、群回复模式、真实 @、会话隔离、撤回和循环冷却规则。注意 `tool_support.context()` 本身校验 `disabled`、`allowed_groups` 和 `mention`，不单独拦截 `probability`——`probability` 模式下不扩大准入依赖上游未唤醒群消息不进入 `on_llm_request`（[article_tools.py](../article_tools.py) 保留其 `is_wake or has_real_mention` 校验）。按第 3.2 节，所有管理员私聊工具均须在请求过滤和执行入口排除企微群 `@im.chatroom`，包括好友、标签与搜群。`context()` 在 `friends` 或 `account_admin` 校验时拒绝企微群，群专用工具仍只认 `@chatroom`。保留名片、文章、音乐等模块已有的企微群限制。过滤不唤醒会话，不得扫描对话关键词、引用内容或历史消息来决定工具集合。
 4. **现有筛选语义、`admin_client` 与版本门槛**：保持好友、群设置、搜群、个人资料（[profile_tools.py](../profile_tools.py)）、接龙、拍一拍、收藏、文章、名片、音乐和朋友圈现有筛选语义。尤其区分 AstrBot 管理员私聊与 `wechat_action_admins`。在缺少 `admin_client` 或 `native_version` 不足时保持各模块现有口径一致，避免静默偏离：
    - `save_favorite_note` 与 `update_own_profile` 在缺少或账号不匹配 `admin_client` 时继续隐藏；
    - 名片（`CARD_TOOLS`）和音乐（`SEND_MUSIC`）在 `unsupported_version` 时继续保留工具以返回升级提示；
@@ -131,7 +131,7 @@
 | 非微信事件、合法与伪造的定时任务 | 普通非微信事件和伪造任务无微信工具，**且不产生 `tool_support.context()` 的 `logger.warning` 日志**；合法任务最多保留发布朋友圈 |
 | 普通私聊、管理员私聊、群成员、微信操作管理员 | 逐项满足第 3 节全量矩阵，分别覆盖 `event.is_admin()` 与 `wechat_action_admins` 不重合的情况 |
 | 功能开关与管理模式关闭 | 历史、写操作、表情、好友、名片（`enable_contact_cards`）、音乐（`enable_music_cards`）、个人资料（`profile_management_mode` 的 `disabled`/`read`/`edit`）分别关闭或降级时仅对应能力消失或按约定保留提示。关闭历史不影响合法的 @ 和表情发送 |
-| 群白名单、回复模式与 `@im.chatroom` | 不扩大原有准入。假 @ 不能通过 `mention`，`probability` 不额外唤醒，`disabled` 无群回复；`@im.chatroom` 维持原有模块排除 |
+| 群白名单、回复模式与 `@im.chatroom` | 不扩大原有准入。假 @ 不能通过 `mention`，`probability` 不额外唤醒，`disabled` 无群回复；`@im.chatroom` 排除全部管理员私聊工具及原有限制的工具，直接调用同样受限 |
 | 同一上下文换措辞、跨平台连续请求、同名外部工具、停用工具、空工具集、重复过滤 | 措辞不改变可见性，请求互不污染，过滤幂等，保留外部同名工具和 `tool.active is False` 状态不被激活 |
 | 重载、撤回、冷却、过滤后权限变化、表情操作结果不确定 | 保留归属与恢复规则，执行阶段拒绝失效请求，不产生新提交 |
 | 名片及音乐直发、版本不支持、普通模型调用 | 保留原有结果和回退，直发最多一次，无额外回复 |
