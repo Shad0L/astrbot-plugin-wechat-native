@@ -245,7 +245,8 @@ export function createGroupView(bridge, select) {
       const value=input.value.trim()
       if(!value && key!=="remark"){notify(labels[key]+"不能为空");return}
       if(key!=="notice")return submit(key,value)
-      modal("群公告预览",`<p>${esc(value)}</p><div class="row actions"><button class="mini" id="group-revise">返回编辑</button><button class="primary" id="group-publish">发布</button></div>`)
+      modal("群公告预览",`<p id="group-notice-preview"></p><div class="row actions"><button class="mini" id="group-revise">返回编辑</button><button class="primary" id="group-publish">发布</button></div>`)
+      $("group-notice-preview").textContent=value
       $("group-revise").onclick=()=>edit(key,value)
       $("group-publish").onclick=()=>submit(key,value)
     }
