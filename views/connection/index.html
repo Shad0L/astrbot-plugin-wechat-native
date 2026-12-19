@@ -6,6 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <title>WeChat Native 面板</title>
     <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./groups.css" />
   </head>
   <body>
     <main class="panel" aria-labelledby="title">
@@ -52,6 +53,7 @@
       <nav class="profile-tabs" aria-label="面板页面">
         <button id="overview-tab" aria-pressed="true">数据概览</button>
         <button id="account-tab" aria-pressed="false">账号管理</button>
+        <button id="groups-tab" aria-pressed="false">群聊管理</button>
       </nav>
       <div class="connection-notice" aria-label="连接提示">
         <div id="connection-reason" class="connection-reason" hidden>
@@ -156,6 +158,11 @@
         </dialog>
       </div>
 
+      <div id="groups-view" hidden>
+        <div id="group-content"></div>
+        <dialog id="group-dialog" aria-labelledby="group-title"></dialog>
+        <div id="group-toast" role="status" hidden></div>
+      </div>
       <div id="overview-view">
       <div class="overview-header">
         <h2>用量概览</h2>

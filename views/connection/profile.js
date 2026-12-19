@@ -1,3 +1,5 @@
+import {createGroupView} from "./groups.js";
+
 const byId = id => document.getElementById(id);
 const labels = {nickname: "昵称", gender: "性别", signature: "个性签名", patSuffix: "拍一拍"};
 const genders = {unspecified: "未设置", male: "男", female: "女"};
@@ -75,6 +77,7 @@ function line(name, value, copy = false) {
 }
 
 export function createProfileView(bridge, select) {
+  const groups = createGroupView(bridge, select);
   const overview = byId("overview-view");
   const account = byId("account-view");
   const content = byId("profile-content");
@@ -117,10 +120,11 @@ export function createProfileView(bridge, select) {
     return bridge.apiPost("connection/profile", params);
   }
 
-  function showAccount(active) {
-    overview.hidden = active;
+  function showAccount(active, showGroups = false) {
+    groups.show(showGroups, online);
+    overview.hidden = active || showGroups;
     account.hidden = !active;
-    byId("overview-tab").setAttribute("aria-pressed", String(!active));
+    byId("overview-tab").setAttribute("aria-pressed", String(!active && !showGroups));
     byId("account-tab").setAttribute("aria-pressed", String(active));
     byId("go-login").hidden = active || !login;
     if (active && online) load();
@@ -150,6 +154,7 @@ export function createProfileView(bridge, select) {
     login = needsLogin;
     if (!online) clear();
     if (firstLogin) showAccount(true);
+    groups.connection(online);
     byId("go-login").hidden = !login || !account.hidden;
     if (online && !account.hidden) load();
     else if (!online && !login && byId("login-panel").hidden) {
@@ -487,6 +492,7 @@ export function createProfileView(bridge, select) {
   };
   byId("close-profile").onclick = () => modal.close();
   byId("overview-tab").onclick = () => showAccount(false);
+  byId("groups-tab").onclick = () => showAccount(false, true);
   byId("go-login").onclick = byId("account-tab").onclick = () => showAccount(true);
   byId("sync-profile").onclick = () => load(true);
   byId("edit-profile").onclick = edit;
@@ -509,5 +515,10 @@ export function createProfileView(bridge, select) {
     if (document.hidden && body.querySelector("a[download]")) modal.close();
     if (!document.hidden && !account.hidden && online) load();
   });
-  return {connection, reset() { online = login = false; clear(); byId("go-login").hidden = true; }};
+  return {connection, reset() {
+    online = login = false;
+    groups.connection(false);
+    clear();
+    byId("go-login").hidden = true;
+  }};
 }

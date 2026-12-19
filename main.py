@@ -568,6 +568,9 @@ class WeChatNativePlugin(Star):
         context.register_web_api(
             f"/{PLUGIN_ID}/connection/profile", view.profile, ["POST"], "管理员微信个人资料"
         )
+        context.register_web_api(
+            f"/{PLUGIN_ID}/connection/groups", view.groups, ["POST"], "管理员微信群管理"
+        )
         for route, handler, method in (
             ("start", view.login_start, "POST"),
             ("status", view.login_status, "GET"),

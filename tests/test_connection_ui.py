@@ -1117,3 +1117,41 @@ def test_generated_signature_saves_from_profile_only(page):
     page.evaluate("window.finish({signature:'迟到的结果'})")
     expect(generate).to_have_count(0)
     assert len(page.evaluate(patches)) == 1
+
+
+def test_group_management(page):
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("""() => {
+      const group = {room:"r@chatroom",name:"开发群",role:"管理员",rule:"仅 @ 回复",
+                     joined:true,notice:"旧公告",owner:"owner",saved:false};
+      window.AstrBotPluginView.apiPost = async (path,args) => {
+        if(path!=="connection/groups") throw Error();
+        if(args.action==="list") return {scope:"s",items:[group]};
+        if(args.action==="detail") return {group,revision:"v",editable:true};
+        if(args.action==="members") return {items:[{uid:"u",name:"小明",role:"普通成员"}]};
+        if(args.action==="settings") return {pin:false};
+        window.calls.push([path,args]);
+        group[args.action]=args.value;
+        return {status:"accepted"};
+      };
+    }""")
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.set_default_timeout(2000)
+    page.locator("#groups-tab").click()
+    page.locator("#groups-view .item").click()
+    page.get_by_role("button", name="编辑群名称").click()
+    page.locator("#group-value").fill("新群名")
+    page.get_by_role("button", name="保存", exact=True).click()
+    expect(page.locator("#groups-view h2")).to_have_text("新群名")
+    page.get_by_role("button", name="编辑群公告").click()
+    page.locator("#group-value").fill("新公告")
+    page.get_by_role("button", name="预览", exact=True).click()
+    page.get_by_role("button", name="发布", exact=True).click()
+    expect(page.locator("#groups-view .notice p")).to_have_text("新公告")
+    page.get_by_role("button", name="群成员", exact=True).click()
+    expect(page.locator("#groups-view .member")).to_contain_text("小明")
+    page.get_by_role("button", name="群设置", exact=True).click()
+    expect(page.get_by_role("switch", name="置顶聊天")).to_be_visible()
+    page.locator("#overview-tab").click()
+    expect(page.locator("#groups-view")).to_be_hidden()

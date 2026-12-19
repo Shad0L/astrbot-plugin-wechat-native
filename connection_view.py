@@ -8,6 +8,7 @@ from astrbot.api.web import json_response, request
 
 from .config import PLUGIN_ID, NativeConfig
 from .connection_probe import probe_connection, saved_robots
+from .group_panel import GroupPanel
 from .login_session import LoginError
 from .own_profile import ProfilePanel, generate_signature
 from .panel_analytics import (
@@ -39,6 +40,33 @@ class ConnectionView:
         self.login_sessions = login_sessions
         self._name_cache = ThreadNameCache()
         self.profiles = ProfilePanel(login_sessions.kv) if login_sessions else None
+        self.group_panel = GroupPanel(login_sessions.kv) if login_sessions else None
+
+    async def groups(self):
+        try:
+            self._authorize_login()
+            values = await request.json()
+            if not isinstance(values, dict) or request.query:
+                raise LoginError("群聊请求参数无效", 400)
+            bot = next(
+                (
+                    r
+                    for r in saved_robots(self.context, enabled_only=True)
+                    if r["id"] == values.get("bot_id")
+                ),
+                None,
+            )
+            if not bot:
+                raise LoginError("请选择已启用的机器人", 404)
+            return _json(await self.group_panel.handle(bot, values))
+        except LoginError as error:
+            return json_response(
+                {"reason": error.reason},
+                status_code=error.status,
+                headers={"Cache-Control": "no-store"},
+            )
+        except Exception:
+            return _json({"reason": "群聊请求未完成，请刷新核对。"})
 
     async def profile(self):
         try:

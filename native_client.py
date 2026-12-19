@@ -1248,6 +1248,29 @@ class NativeClient:
     async def group(self, thread: str):
         return await self._request("GET", self.prefix + "/groups/" + quote(thread, safe=""))
 
+    async def refresh_group(self, thread, *, members=False):
+        path = self.prefix + "/groups/" + quote(thread, safe="")
+        return await self._request(
+            "POST", path + ("/members/refresh" if members else "/refresh"), json={}
+        )
+
+    async def change_group_member(self, thread, username, key, *, remove=False):
+        return await self._request(
+            "DELETE" if remove else "POST",
+            self.prefix + "/groups/" + quote(thread, safe="") + "/members",
+            json={"members": [username]},
+            headers={"Idempotency-Key": key},
+        )
+
+    async def thread_pin(self, thread, pinned=None):
+        path = self.prefix + "/threads/" + quote(thread, safe="")
+        if pinned is not None:
+            return await self._request("PUT", path + "/pin", json={"pinned": pinned})
+        data = await self._request("GET", path)
+        if data.get("id") != thread or data.get("accountId") != self.account_id:
+            raise NativeAPIError(502)
+        return data.get("pinned")
+
     async def search_groups(self, search: str, *, limit: int, cursor: str = ""):
         params = {"limit": str(limit), "search": search}
         if cursor:

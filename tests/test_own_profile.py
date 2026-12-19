@@ -62,11 +62,11 @@ async def test_native_profile(serve):
     ]
 
 
-def profile_api(ctx):
+def profile_api(ctx, endpoint="profile"):
     from astrbot.api.web import PluginRequest, bind_request_context
     from starlette.requests import Request
 
-    path = "/astrbot_plugin_wechat_native/connection/profile"
+    path = "/astrbot_plugin_wechat_native/connection/" + endpoint
     (handler,) = [
         h for p, h, methods, _ in ctx.registered_web_apis if p == path and methods == ["POST"]
     ]
