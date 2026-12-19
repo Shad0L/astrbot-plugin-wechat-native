@@ -1313,12 +1313,6 @@ table.chat-table tbody tr:last-child td { border-bottom: none; }
 #config-content dt { color: var(--muted); }
 #config-content dd { font-weight: 600; color: var(--ink); }
 
-footer {
-  text-align: right;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
 /* Container query stacked layout for narrow tables */
 @container (inline-size < 540px) {
   table.chat-table colgroup,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.19 — 2026-12-19
+
+- Add [Group Management](docs/features.md#面板群聊管理) to the Dashboard. Administrators can search saved groups, sync group details and members, and see how the bot’s reply mode and allowlist apply to each group.
+- With a separate Admin Token, edit the bot’s group nickname and private group remark, save groups to Contacts, pin chats and view invitation QR codes. Group owners and administrators can also rename groups, publish or clear announcements, add friends and remove regular members.
+- Use icon buttons for editing, clearing announcements and viewing group QR codes. Remove the refresh reminder from all Dashboard tabs while keeping automatic refresh enabled.
+
 ## 0.4.18 — 2026-12-18
 
 - Filter all 38 WeChat tools by chat type, enabled features and sender permissions before each model request. Shorter tool descriptions also reduce context usage. Existing tool names and parameters stay the same.

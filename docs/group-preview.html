@@ -237,7 +237,7 @@ function detail(){
  return `<button class="back" onclick="opened=false;render()">${icon('left')}返回群列表</button>
  <div class="box">
  <div class="hero row">${landscape}${avatar(i)}<div><h2>${esc(s.name)}</h2><div class="row"><code>${id(i)}</code><button title="复制群 ID" aria-label="复制群 ID" class="copy" onclick="copy('${id(i)}')">${icon('copy')}</button></div></div>
- <button class="mini push" onclick="qr()">${icon('qr')}群二维码</button><button class="mini" title="同步群资料" onclick="notify('已模拟同步群资料')">${icon('sync')}</button></div>
+ <button class="mini push" title="群二维码" aria-label="群二维码" onclick="qr()">${icon('qr')}</button><button class="mini" title="同步群资料" onclick="notify('已模拟同步群资料')">${icon('sync')}</button></div>
  <div class="tabs">${['群资料','群成员 '+s.count,'群设置'].map((label,n)=>`<button class="${tab===n?'active':''}" onclick="tab=${n};renderGroups()">${label}</button>`).join('')}</div>
  <section class="pane">${[profile,members,settings][tab]()}</section></div>
  <div class="box rule"><h3>${icon('bot')}机器人回复规则 ${badge(i)}<small class="push">只读</small></h3><p>${explanation}</p><small>按已保存配置判断。如需调整，请前往 AstrBot → 机器人配置。</small></div>`

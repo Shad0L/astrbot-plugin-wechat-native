@@ -149,7 +149,7 @@ export function createGroupView(bridge, select) {
       "全部回复":"支持的群消息会唤醒 AstrBot。"}
     detail.innerHTML=back+`<div class="box"><div class="hero row">${landscape}${avatar(group,index)}
       <div><h2>${esc(group.name)}</h2><div class="row"><code>${esc(group.room)}</code>${actionIcon("copy","复制群 ID","copy")}</div></div>
-      <span class="push"></span>${editable?`<button class="mini" data-do="qr">${icon("qr")}群二维码</button>`:""}
+      <span class="push"></span>${editable?`<button class="mini" data-do="qr" title="群二维码" aria-label="群二维码">${icon("qr")}</button>`:""}
       <button class="mini" data-do="sync" aria-label="同步群资料">${icon("sync")}</button></div>
       <div class="tabs">${["群资料","群成员","群设置"].map((name,n)=>`<button data-tab="${n}">${name}</button>`).join("")}</div>
       <div id="group-pane" class="pane"></div></div>
