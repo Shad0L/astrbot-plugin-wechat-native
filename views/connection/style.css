@@ -1545,7 +1545,7 @@ article.profile-card { overflow: hidden; }
 }
 #account-view #edit-profile, #account-view #sync-profile { color: var(--accent); }
 #account-view .profile-icon:hover:enabled { background: var(--accent-soft); color: var(--accent); }
-#profile-toast {
+#profile-toast, #attachment-toast {
   position: fixed;
   z-index: 10;
   bottom: max(24px, env(safe-area-inset-bottom));
@@ -1563,7 +1563,7 @@ article.profile-card { overflow: hidden; }
   box-shadow: 0 6px 24px #0f172a30;
   pointer-events: none;
 }
-#profile-toast::before {
+#profile-toast::before, #attachment-toast::before {
   content: "✓";
   display: grid;
   place-items: center;

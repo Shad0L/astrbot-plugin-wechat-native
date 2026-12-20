@@ -1166,8 +1166,9 @@ def test_attachment_editor(page):
         if (v.action==='overview') return {ok:true,stats:{used:0,quota:1048576,max:1024,logical:0},
           directories:[{id:'inbox',name:'待整理',visibility:'admin_only',targets:[]},
             {id:'pub',name:'销售',visibility:'selected',targets:['saved@chatroom']}],
-          items:[{id:'att_00000001',dir_id:'inbox',title:'报告',filename:'doc.txt',ext:'txt',
-             status:'disabled',aliases:['旧称'],file_revision:1,source_kind:'chat',byte_size:8}]};
+          items:[{id:'att_00000001',dir_id:'inbox',title:'报告',filename:'doc'.repeat(35)+'.txt',ext:'txt',
+             status:'disabled',aliases:['旧称'],file_revision:1,source_kind:'chat',byte_size:8,
+             mime_type:'text/plain',sha256:'a'.repeat(64),send_count:3}]};
         if(v.action==='targets')return {ok:false,reason:'请检查连接或手动填写会话 ID。'};
         window.edited=v; return {ok:true};
       }
@@ -1175,6 +1176,12 @@ def test_attachment_editor(page):
     }""")
     page.click("#attachments-tab", timeout=2000)
     root = page.locator("#attachments-view")
+    expect(root.get_by_text("已发 3 次", exact=True)).to_be_visible(timeout=1000)
+    for width in (320, 900, 1280):
+        page.set_viewport_size({"width": width, "height": 760})
+        assert root.evaluate("el => el.scrollWidth <= el.clientWidth")
+    expect(root.get_by_role("button", name="复制附件 ID")).to_be_visible()
+    page.set_viewport_size({"width": 420, "height": 640})
     root.locator('[data-folder="pub"]').click()
     root.get_by_role("button", name="编辑目录权限").click()
     dlg = root.locator("dialog")
@@ -1195,9 +1202,22 @@ def test_attachment_editor(page):
     root.get_by_role("button", name="下载").click()
     expect(root.locator(".af-note")).to_contain_text("无法下载原件")
     root.locator("summary").click()
-    expect(root.locator("details")).to_contain_text("来源方式")
+    audit = root.locator("details dl")
+    expect(audit).to_contain_text("来源方式", timeout=1000)
+    assert audit.evaluate("el => el.scrollWidth <= el.clientWidth")
+    for value in ["text/plain", "a" * 64, "共 3 次"]:
+        expect(audit).to_contain_text(value)
+    expect(root.get_by_role("button", name="保存修改")).to_be_disabled()
     root.locator('[name="stem"]').fill("新版.exe")
+    expect(root.get_by_text("有未保存修改")).to_be_visible()
+    expect(root.get_by_text("最终展示：新版.exe.txt")).to_be_visible()
     aliases = root.locator('[name="aliases"]')
+    root.get_by_role("button", name="移除别名 旧称").click()
+    aliases.fill("价格，报价,价格")
+    aliases.press("Enter")
+    expect(root.get_by_text("2/8", exact=True)).to_be_visible()
+    root.get_by_role("button", name="移除别名 价格").click()
+    root.get_by_role("button", name="移除别名 报价").click()
     for invalid in ["a" * 31, ",".join(map(str, range(9)))]:
         aliases.fill(invalid)
         root.get_by_role("button", name="保存修改").click()
@@ -1211,6 +1231,9 @@ def test_attachment_editor(page):
     page.get_by_role("button", name="确认保存").click()
     page.wait_for_function("window.edited?.status==='active' && window.edited.dir_id==='pub'")
     assert page.evaluate("window.edited.filename==='新版.exe.txt' && !window.edited.aliases.length")
+    toast = root.get_by_text("附件修改已保存", exact=True)
+    expect(toast).to_be_visible()
+    expect(toast).to_be_hidden(timeout=4000)
 
 
 def test_attachment_upload_and_late_response(page):
@@ -1249,7 +1272,13 @@ def test_attachment_upload_and_late_response(page):
             assert (
                 page.evaluate("window.uploadEndpoint") == "connection/attachments/upload/native-1"
             )
+            aliases = page.locator('dialog [name="aliases"]')
+            aliases.fill("合同，报价")
+            aliases.press("Enter")
+            aliases.fill("文档")
             page.get_by_role("button", name="入库").click()
+            page.wait_for_function("!!window.committed")
+            assert page.evaluate("window.committed.aliases") == ["合同", "报价", "文档"]
             page.wait_for_function(
                 "window.committed?.title==='初稿' && window.committed.dir_id==='inbox'"
             )
@@ -1337,10 +1366,12 @@ def test_attachment_directory_picker(page):
     dlg = root.locator("dialog")
     close = dlg.get_by_role("button", name="关闭")
     assert close.locator("svg").count() == 1 and not close.inner_text()
-    dlg.locator('[name="visibility"]').select_option("selected")
+    dlg.get_by_role("radio", name="仅指定会话").check(timeout=1200)
     for action, label in [("查找群聊", "仅 @ 回复"), ("查找好友", "私聊")]:
         dlg.get_by_role("button", name=action).click()
-        items = dlg.get_by_role("button").filter(has_text=label)
+        items = dlg.locator("label:has(input[type=checkbox])").filter(has_text=label)
         expect(items).to_have_count(2)
         first, second = [item.bounding_box() for item in items.all()]
         assert second["y"] > first["y"] + first["height"]
+        items.first.click()
+    expect(dlg.locator('[name="targets"]')).to_have_value("甲@chatroom\n甲")
