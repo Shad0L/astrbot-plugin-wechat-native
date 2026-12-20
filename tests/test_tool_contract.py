@@ -75,6 +75,10 @@ def test_real_astrbot_registry_exposes_scoped_tools():
 
     registered = {t.name: t for t in llm_tools.func_list if t.name.startswith("wechat_")}
     assert set(registered) == set(TOOLS)
+    search = registered["wechat_search_attachments"].description
+    send = registered["wechat_send_attachment"].description
+    assert "静默检索" in search and "有歧义" in search
+    assert "不预告" in send and "无需文字" in send and "失败" in send
     for name, params in TOOLS.items():
         assert set(registered[name].parameters["properties"]) == params
         signature = inspect.signature(getattr(plugin, name))

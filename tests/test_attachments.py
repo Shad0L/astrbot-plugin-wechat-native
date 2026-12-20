@@ -251,7 +251,10 @@ async def test_roundtrip(serve, tmp_path, revoke):
         e = q.get_nowait()
         assert not json.loads(await plugin.wechat_search_attachments(e))["items"]
         e.role = "admin"
-        i = json.loads(await plugin.wechat_search_attachments(e, "报价"))["items"][0]["id"]
+        matches = json.loads(await plugin.wechat_search_attachments(e, "报价"))
+        assert "不播报" in matches["message"] and "明确索取" in matches["message"]
+        assert "不可信" in matches["notice"]
+        i = matches["items"][0]["id"]
         if revoke == "concurrent":
             import asyncio
 
@@ -260,6 +263,11 @@ async def test_roundtrip(serve, tmp_path, revoke):
         else:
             res = json.loads(await plugin.wechat_send_attachment(e, i))
             assert res["ok"] == (not revoke), res
+            if not revoke:
+                assert "无需文字" in res["message"] and "说明" in res["message"]
+                assert "尚不能确认送达" in res["message"]
+            else:
+                assert "无需文字" not in res["message"]
         assert len(uploads) == (0 if restricted else 1)
         expected = (
             "needs_review"

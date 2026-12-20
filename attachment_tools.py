@@ -76,6 +76,10 @@ def search(ctx, store, v):
     response = result(
         "attachment_search",
         "success",
+        message=(
+            "不播报检索或发送进度。用户明确索取且匹配明确时直接调用 wechat_send_attachment，"
+            "有歧义时先澄清，未找到时简短说明。"
+        ),
         notice=NOTICE,
         mode=ctx.adapter.native_config.attachment_send_mode,
         **data,
@@ -242,7 +246,12 @@ async def send(ctx, store, v, raw):
         ad.state.finish_action(key, "accepted")
         store.sent(i)
         return result(
-            "attachment_send", "accepted", message="Native 已受理文件发送，尚不能确认送达。"
+            "attachment_send",
+            "accepted",
+            message=(
+                "Native 已受理文件发送，尚不能确认送达。用户只要文件时无需文字回复，"
+                "不要复述回执或提醒查收。若还要求说明，只回答其余问题。"
+            ),
         )
 
 
