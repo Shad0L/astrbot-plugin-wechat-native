@@ -7,6 +7,7 @@ import hashlib
 import io
 import ipaddress
 import json
+import mmap
 import re
 import socket
 import wave
@@ -797,9 +798,19 @@ def _video_content_type(data: bytes) -> str:
             brand = data[offset + header : offset + header + 4]
             if brand == b"qt  ":
                 content_type = "video/quicktime"
-            elif brand in {b"mp41", b"mp42", b"avc1", b"av01", b"M4V ", b"MSNV", b"dash"} or (
-                re.fullmatch(rb"iso[2-9a-cm]", brand)
-            ):
+            elif brand in {
+                b"mp41",
+                b"mp42",
+                b"avc1",
+                b"av01",
+                b"hvc1",
+                b"hev1",
+                b"3gp4",
+                b"3gp5",
+                b"M4V ",
+                b"MSNV",
+                b"dash",
+            } or (re.fullmatch(rb"iso[2-9a-cm]", brand)):
                 content_type = "video/mp4"
             else:
                 break
@@ -1668,12 +1679,21 @@ class NativeClient:
         params = {"representation": "preview"} if preview else None
         return await self._download_content(path, params=params, max_bytes=max_bytes)
 
-    async def _download_content(self, path, *, max_bytes, params=None, sink=None, guard=None):
+    async def _download_content(
+        self, path, *, max_bytes, params=None, sink=None, guard=None, total_seconds=None
+    ):
         if self.closed:
             raise NativeAPIError(0)
         try:
             async with self._session.get(
-                self.api_url + path, params=params, allow_redirects=False
+                self.api_url + path,
+                params=params,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(
+                    total=(total_seconds if total_seconds is not None else self.media_timeout)
+                    if sink
+                    else self.request_timeout
+                ),
             ) as response:
                 await self._raise_for_status(response)
                 raw_length = response.headers.get("Content-Length")
@@ -1724,6 +1744,7 @@ class NativeClient:
     ) -> list[dict]:
         _check_guard(guard)
         media_label = {
+            "video": "视频",
             "file": "PDF",
             "voice": "语音",
             "image": "图片",
@@ -2341,8 +2362,10 @@ class NativeClient:
                 try:
                     initial = await self.transfer_media(
                         message_id,
-                        "original",
-                        asset_id=asset["id"] if item_id is not None else None,
+                        asset["variant"] if asset.get("kind") == "video" else "original",
+                        asset_id=asset["id"]
+                        if item_id is not None or asset.get("kind") == "video"
+                        else None,
                         item_id=item_id,
                     )
                 except NativeAPIError as error:
@@ -2373,7 +2396,85 @@ class NativeClient:
         _check_guard(guard)
         return asset
 
-    async def fetch_file(self, message_id, dest_path, *, max_bytes, guard=None):
+    async def fetch_file(self, message_id, dest_path, *, max_bytes, guard=None, video=False):
+        timeout = self.video_send_timeout if video else self.media_timeout
+
+        if video:
+
+            def select_variant(items, variant):
+                candidates = [
+                    a
+                    for a in items
+                    if a.get("variant") == variant
+                    and _effective_variant(a) in ("original", "normal")
+                    and a.get("state") not in _NON_TRANSFERABLE_STATES - {"available"}
+                ]
+                if len(candidates) > 1:
+                    raise MediaError("unavailable")
+                return candidates
+
+            initial_items = await self._load_assets(message_id, "video", quoted=False, guard=guard)
+            asset = None
+            last_error = None
+            for variant in ("original", "normal"):
+                candidates = select_variant(initial_items, variant)
+                if not candidates:
+                    continue
+
+                async def reload_variant(v=variant):
+                    items = await self._load_assets(message_id, "video", quoted=False, guard=guard)
+                    refreshed = select_variant(items, v)
+                    if not refreshed:
+                        raise MediaError("unavailable")
+                    return refreshed
+
+                try:
+                    async with asyncio.timeout(timeout):
+                        candidate = await self._ready_file(
+                            candidates, message_id, max_bytes, guard, None, reload_variant
+                        )
+                    path = self.prefix + "/media/" + quote(candidate["id"], safe="") + "/content"
+                    with dest_path.open("wb") as out:
+                        await self._download_content(
+                            path, max_bytes=max_bytes, sink=out, guard=guard, total_seconds=timeout
+                        )
+                    _check_guard(guard)
+                    if candidate.get("byteLength") not in (None, dest_path.stat().st_size):
+                        raise MediaError("unavailable")
+                    asset = candidate
+                    break
+                except MediaError as error:
+                    if error.reason == "recalled":
+                        raise
+                    last_error = error
+                    dest_path.write_bytes(b"")
+                except NativeAPIError as error:
+                    if (
+                        error.status in (401, 403)
+                        or error.code == "message_recalled"
+                        or (error.status == 410 and error.code != "event_cursor_expired")
+                    ):
+                        raise
+                    last_error = error
+                    dest_path.write_bytes(b"")
+            if asset is None:
+                raise last_error or MediaError("unavailable")
+
+            def video_suffix():
+                if not dest_path.stat().st_size:
+                    raise MediaError("unavailable")
+                with (
+                    dest_path.open("rb") as source,
+                    mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as data,
+                ):
+                    return "mp4" if _video_content_type(data) == "video/mp4" else "mov"
+
+            return (
+                await asyncio.to_thread(video_suffix),
+                asset.get("sha256"),
+                _effective_variant(asset),
+            )
+
         async def load():
             items = await self._load_assets(message_id, "file", quoted=False, guard=guard)
             originals = [a for a in items if _effective_variant(a) in ("original", "")]
@@ -2381,14 +2482,17 @@ class NativeClient:
                 raise MediaError("unavailable")
             return originals
 
-        asset = await self._ready_file(await load(), message_id, max_bytes, guard, None, load)
+        async with asyncio.timeout(timeout):
+            asset = await self._ready_file(await load(), message_id, max_bytes, guard, None, load)
         path = self.prefix + "/media/" + quote(asset["id"], safe="") + "/content"
         with dest_path.open("wb") as out:
-            await self._download_content(path, max_bytes=max_bytes, sink=out, guard=guard)
+            await self._download_content(
+                path, max_bytes=max_bytes, sink=out, guard=guard, total_seconds=timeout
+            )
         _check_guard(guard)
         if asset.get("byteLength") not in (None, dest_path.stat().st_size):
             raise MediaError("unavailable")
-        return asset["filename"], asset.get("sha256")
+        return asset["filename"], asset.get("sha256"), None
 
     async def file_limit(self):
         caps = await self._request("GET", self.prefix + "/capabilities")
@@ -2472,8 +2576,11 @@ class NativeClient:
         logger.debug("WeChat Native PDF 下载完成：asset=%s bytes=%s", asset["id"], len(data))
         return data, asset["filename"].strip()
 
-    async def fetch_voice(self, message_id: str, *, guard=None) -> bytes:
+    async def fetch_voice(
+        self, message_id: str, *, max_bytes: int = MAX_VOICE_BYTES, guard=None
+    ) -> bytes:
         """Request Native's decoded normal WAV; never pass raw SILK to AstrBot ASR."""
+        limit = min(max_bytes, MAX_VOICE_BYTES)
         try:
             async with asyncio.timeout(self.media_timeout):
                 assets = await self._load_assets(message_id, "voice", quoted=False, guard=guard)
@@ -2490,7 +2597,7 @@ class NativeClient:
                             "unsupported": "unsupported_format",
                         }.get(state, "unavailable")
                         raise MediaError(reason, media_kind="voice")
-                    if state not in {"pending", "queued", "running", "advertised"}:
+                    if state not in {"pending", "queued", "running", "advertised", "remote"}:
                         raise MediaError("unavailable", media_kind="voice")
                     initial = None
                     job_id = asset.get("jobId")
@@ -2532,12 +2639,10 @@ class NativeClient:
                     or not re.fullmatch(r"[a-fA-F0-9]{64}", sha)
                 ):
                     raise MediaError("unavailable", media_kind="voice")
-                if size > MAX_VOICE_BYTES:
+                if size > limit:
                     raise MediaError("too_large", media_kind="voice")
                 _check_guard(guard)
-                data, content_type = await self.media_content(
-                    asset["id"], max_bytes=MAX_VOICE_BYTES
-                )
+                data, content_type = await self.media_content(asset["id"], max_bytes=limit)
                 _check_guard(guard)
                 if len(data) != size or hashlib.sha256(data).hexdigest().lower() != sha.lower():
                     raise MediaError("unavailable", media_kind="voice")

@@ -1157,6 +1157,99 @@ def test_group_management(page):
     expect(page.locator("#groups-view")).to_be_hidden()
 
 
+def test_attachment_archive_preview(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.evaluate("""() => {
+      const chat=JSON.stringify({items:[{senderName:"Li",kind:"text",text:"<b>approved</b>"},
+        {kind:"video"}]});
+      const items=["mp4","json"].map((ext,i)=>({id:"a"+i,dir_id:"inbox",title:"Item "+i,
+        filename:"a."+ext,ext,status:"active",aliases:[],source_kind:"chat",
+        source_sender:"Alice",archive_type:i?"chat":null,sha256:"hash",byte_size:i?chat.length:4}));
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==="preview")return {ok:true,data:btoa(v.id==="a1"?chat:"demo")};
+        return {ok:true,stats:{used:0,quota:1024,max:1024,logical:0},
+          directories:[{id:"inbox",name:"待整理",visibility:"admin_only",targets:[]}],items};
+      };
+    }""")
+    page.set_default_timeout(2500)
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    root.locator(".att-row").first.click()
+    root.get_by_role("button", name="播放视频").click()
+    root.locator("dialog video[controls][src]").wait_for()
+    root.get_by_role("button", name="关闭", exact=True).click()
+    root.get_by_role("button", name="返回列表").click()
+    root.locator('[name="category"]').select_option("chat")
+    assert root.locator(".att-row").count() == 1
+    root.locator(".att-row").click()
+    root.get_by_role("button", name="查看对话").click()
+    root.get_by_text("<b>approved</b>", exact=True).wait_for()
+    root.get_by_text("[视频]", exact=True).wait_for()
+    assert not root.locator("dialog b").count()
+
+
+def test_attachment_large_video_preview_guard(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.evaluate("""() => {
+      window.previewCalls=0;
+      window.downloaded=null;
+      const size=26*1024*1024;
+      window.AstrBotPluginView.download=async (url,params,filename)=>{
+        window.downloaded={url,params,filename};
+      };
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==="preview"){window.previewCalls++;return {ok:false,reason:"stop"};}
+        return {ok:true,stats:{used:size,quota:100*1024*1024,max:100*1024*1024,logical:size},
+          directories:[{id:"inbox",name:"待整理",visibility:"admin_only",targets:[]}],
+          items:[{id:"bigvid",dir_id:"inbox",title:"大视频",filename:"big.mp4",ext:"mp4",
+            status:"active",aliases:[],source_kind:"chat",sha256:"hash",byte_size:size}]};
+      };
+    }""")
+    page.set_default_timeout(2500)
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    root.locator(".att-row").click()
+    root.get_by_role("button", name="播放视频").click()
+    dlg = root.locator("dialog")
+    expect(dlg).to_contain_text("该视频较大")
+    assert page.evaluate("window.previewCalls") == 0
+    dlg.get_by_role("button", name="下载原件").click()
+    page.wait_for_function("window.downloaded?.filename==='big.mp4'")
+    assert page.evaluate("window.previewCalls") == 0
+    dlg.get_by_role("button", name="仍要在线播放").click()
+    page.wait_for_function("window.previewCalls===1")
+
+
+def test_attachment_audio_preview(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.evaluate("""() => {
+      const items=[{id:"aud1",dir_id:"inbox",title:"客户语音",filename:"voice.wav",ext:"wav",
+        status:"active",aliases:[],source_kind:"chat",source_sender:"Alice",
+        sha256:"hash",byte_size:4}];
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==="preview")return {ok:true,data:btoa("demo")};
+        return {ok:true,stats:{used:4,quota:1024,max:1024,logical:4},
+          directories:[{id:"inbox",name:"待整理",visibility:"admin_only",targets:[]}],items};
+      };
+    }""")
+    page.set_default_timeout(2500)
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    root.locator('[name="category"]').select_option("audio")
+    assert root.locator(".att-row").count() == 1
+    root.locator(".att-row").click()
+    root.get_by_role("button", name="播放语音").click()
+    root.locator("dialog audio[controls][src]").wait_for()
+    root.get_by_role("button", name="关闭", exact=True).click()
+    expect(root.locator("dialog")).to_have_count(0)
+
+
 def test_attachment_editor(page):
     open_view(page, [{"id": "native-1"}])
     start_check(page)

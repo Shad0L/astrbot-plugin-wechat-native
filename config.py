@@ -63,7 +63,7 @@ DEFAULT_ATTACHMENT_AUTO_DESCRIBE: bool = False
 # 留空时新库使用插件数据目录，已有库沿用绑定路径。
 DEFAULT_ATTACHMENTS_DIR: str = ""
 # 单文件上限（MiB，1–100），聊天收发还受 Native 上限约束。
-DEFAULT_ATTACHMENT_MAX_MB: int = 25
+DEFAULT_ATTACHMENT_MAX_MB: int = 100
 # 每个机器人总配额（MiB，50–102400），含去重原件和暂存预留。
 DEFAULT_ATTACHMENT_QUOTA_MB: int = 1024
 # 同群同附件发送冷却时间（秒，0–86400），0 表示不限制。

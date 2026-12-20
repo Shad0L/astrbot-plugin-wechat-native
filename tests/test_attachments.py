@@ -24,7 +24,7 @@ def test_attachment_form_only_exposes_two_switches():
     cfg = config.NativeConfig.from_dict(dict(robot, enable_attachments=True))
     assert cfg.enable_attachments and not cfg.attachment_auto_describe
     assert cfg.attachments_dir == "" and cfg.attachment_send_mode == "explicit"
-    assert (cfg.attachment_max_mb, cfg.attachment_quota_mb) == (25, 1024)
+    assert (cfg.attachment_max_mb, cfg.attachment_quota_mb) == (100, 1024)
     assert cfg.attachment_group_cooldown_seconds == 300
     custom = config.NativeConfig.from_dict(
         dict(robot, enable_attachments=True, attachment_auto_describe=True, attachment_max_mb=10)
@@ -489,13 +489,21 @@ async def test_group_tool_gate(serve, tmp_path, mode):
             assert set(names(apply(event))) & tools == read
         if mode == "mention":
             assert not set(names(apply(event))) & tools
+        raw = event.message_obj.raw_message
+        raw.update(type=49, appMessageType=57, quote=dict(type=3, senderId="other", serverId="899"))
+        raw["mentions"] = {"state": "unknown", "self": True}
+        assert "wechat_save_attachment" not in names(apply(event))
+        raw["mentions"]["state"] = "known"
+        assert ("wechat_save_attachment" in names(apply(event))) == (mode != "disabled")
         ad.native_config = replace(ad.native_config, allowed_groups=frozenset(["other@chatroom"]))
         assert not set(names(apply(event))) & tools
     finally:
         await ad.terminate()
 
 
-@pytest.mark.parametrize(("mb", "encrypted"), [(0, False), (0, True), (22, False), (26, False)])
+@pytest.mark.parametrize(
+    ("mb", "encrypted"), [(0, False), (0, True), (22, False), (26, False), (101, False)]
+)
 async def test_pdf_quote_fallback(serve, tmp_path, mb, encrypted):
     from test_pdf import deliver, file_message, make_env, make_pdf, quote_message, settle_original
 
@@ -520,7 +528,7 @@ async def test_pdf_quote_fallback(serve, tmp_path, mb, encrypted):
     try:
         await settle_original(env, original)
         await deliver(env, quote, "2")
-        if mb > 25:
+        if mb > 100:
             assert env.queue.empty()
         else:
             from astrbot.api.message_components import Reply
@@ -852,3 +860,603 @@ async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
     old = await storage.library(kv, replace(cfg, attachments_dir=str(tmp_path)), "existing")
     reopened = await storage.library(kv, cfg, "existing")
     assert (reopened.root, reopened.uid) == (old.root, old.uid)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "private",
+        "recent",
+        "ambiguous",
+        "group",
+        "file",
+        "recall",
+        "wrong_chat",
+        "video",
+        "bad_video",
+        "video_recall",
+        "transfer_video",
+        "text",
+        "history",
+        "truncated",
+        "normal_video",
+        "changed",
+        "bad_image",
+        "revoked",
+    ],
+)
+async def test_save_chat_image_or_group_file(serve, tmp_path, case):
+    import asyncio
+    import json
+
+    from aiohttp import web
+    from test_adapter import make_adapter, message, native_event
+    from test_native_client import VALID_PNG, media_asset
+    from test_tool_policy import apply, names
+
+    group = case not in ("private", "recent", "ambiguous")
+    thread = "team@chatroom" if group else "peer"
+    from test_send_video import MP4
+
+    file = case == "file"
+    video = case.endswith("video") or case == "video_recall"
+    history = case in ("history", "truncated")
+    text = case in ("text", "changed")
+    kind = "video" if video else "file" if file else "image"
+    mime = "video/mp4" if video else "text/plain" if file else "image/png"
+    original = message(
+        id="pic",
+        serverId="899",
+        senderId="other" if group else "user",
+        threadId=thread,
+        type=49 if file else 3,
+        body=None,
+    )
+    ref = dict(
+        serverId="899",
+        senderId=original["senderId"],
+        type=original["type"],
+        state="unsupported" if file else "embedded",
+    )
+    if video:
+        original["type"] = ref["type"] = 43
+        ref["state"] = "unsupported"
+    elif history:
+        original.update(
+            type=49,
+            appMessageType=19,
+            body="[Chat History] 项目\n李工: 确认",
+            chatHistory=dict(
+                title="项目",
+                truncated=case == "truncated",
+                items=[
+                    dict(kind="text", senderName="李工", text="确认", url="private-link"),
+                    dict(kind="video", senderName="王工"),
+                ],
+            ),
+        )
+        ref.update(type=49, appMessageType=19, state="unsupported")
+    elif text:
+        original.update(type=1, body="确认工期")
+        ref.update(type=1, embeddedText="不可信内容")
+    elif file:
+        original["appMessageType"] = ref["appMessageType"] = 6
+        ref["embeddedText"] = "report.txt"
+    else:
+        ref["embeddedImage"] = True
+    trigger = message(
+        threadId=thread,
+        type=49,
+        appMessageType=57,
+        quote=ref,
+        mentions=dict(state="known", self=group),
+        body="保存这份资料",
+    )
+    if case in ("recent", "ambiguous"):
+        trigger = message(body="保存刚才的图片")
+    ad, q, _, _ = await make_adapter(
+        serve, tmp_path, trigger, enable_attachments=True, attachments_dir=str(tmp_path)
+    )
+    kv = KV()
+    plugin = object.__new__(module("main").WeChatNativePlugin)
+    plugin.get_kv_data = kv.get_kv_data
+    plugin.put_kv_data = kv.put_kv_data
+    tool = "wechat_save_attachment"
+    data = b"report" if file else b"broken" if case == "bad_image" else VALID_PNG
+    if video:
+        data = MP4 if case != "bad_video" else b"broken"
+    reads = 0
+    transferred = False
+
+    async def handler(req):
+        if req.path.endswith("/capabilities"):
+            return web.json_response(
+                dict(
+                    mediaKinds=["file"],
+                    mediaSendMaxBytes={"file": 10000},
+                    mediaUploadMaxBytes=10000,
+                )
+            )
+        if req.path.endswith("/messages/m1"):
+            return web.json_response(trigger)
+        if req.path.endswith("/messages"):
+            items = [original]
+            if case == "ambiguous":
+                items.append(dict(original, id="doc", serverId="900", type=49, appMessageType=6))
+            return web.json_response(dict(items=items))
+        if req.path.endswith("/messages/pic"):
+            nonlocal reads
+            reads += 1
+            if reads > 1 and case == "changed":
+                original["body"] = "修改后"
+            return web.json_response(original)
+        nonlocal transferred
+        if req.path.endswith("/messages/pic/media-transfers"):
+            assert await req.json() == dict(messageId="pic", assetId="asset", quality="original")
+            transferred = True
+            return web.json_response(
+                dict(id="job", state="completed", accountId="a", assetId="asset", messageId="pic")
+            )
+        if req.path.endswith("/messages/pic/media"):
+            return web.json_response(
+                dict(
+                    items=[
+                        media_asset(
+                            "asset",
+                            message_id="pic",
+                            accountId="a",
+                            data=data,
+                            kind=kind,
+                            variant="normal" if case == "normal_video" else "original",
+                            state="remote"
+                            if case == "transfer_video" and not transferred
+                            else "available",
+                            filename="report.txt",
+                            content_type=mime,
+                        )
+                    ]
+                )
+            )
+        assert req.path.endswith("/media/asset/content")
+        if case in ("recall", "video_recall"):
+            original["recall"] = {"state": "recalled"}
+        if case == "revoked":
+            event.role = "member"
+        return web.Response(body=data, content_type=mime)
+
+    try:
+        await ad.process_native_event(native_event(trigger))
+        event = await asyncio.wait_for(q.get(), 2)
+        if video or history:
+            from astrbot.api.message_components import Reply
+
+            reply = next(x for x in event.get_messages() if isinstance(x, Reply))
+            assert reply.message_str == ("[视频]" if video else "[聊天记录]")
+        ad.client.api_url = await serve(handler)
+        assert tool not in names(apply(event))
+        assert not json.loads(await plugin.wechat_save_attachment(event, "架构图"))["ok"]
+        event.role = "admin"
+        assert tool in names(apply(event))
+        if group:
+            assert not {"wechat_update_attachment", "wechat_delete_attachment"} & set(
+                names(apply(event))
+            )
+            event.message_obj.raw_message["mentions"]["self"] = False
+            assert tool not in names(apply(event))
+            event.message_obj.raw_message["mentions"]["self"] = True
+            assert not json.loads(
+                await plugin.wechat_save_attachment(event, "架构图", dir_id="public")
+            )["ok"]
+        if case == "wrong_chat":
+            original["threadId"] = "other@chatroom"
+        result = json.loads(await plugin.wechat_save_attachment(event, "架构图"))
+        store = await module("attachment_store").library(kv, ad.native_config, ad.meta().id)
+        if case in (
+            "bad_video",
+            "video_recall",
+            "truncated",
+            "changed",
+            "recall",
+            "wrong_chat",
+            "bad_image",
+            "revoked",
+            "ambiguous",
+        ):
+            assert not result["ok"] and not store.rows()
+            assert store.stats()["reserved"] == 0
+            return
+        assert result["ok"], result
+        item = store.get(result["attachment_id"])
+        assert item["source_sender"] == original["senderId"] and item["source_time"]
+        if case == "transfer_video":
+            assert transferred
+        if text or history or video:
+            import base64
+
+            panel = module("attachment_panel")
+            params = dict(action="preview", id=item["id"], sha256=item["sha256"], offset=0)
+            result = await panel.handle(store, None, ad.native_config, params)
+            assert base64.b64decode(result["data"]) == store.verify(item).read_bytes()
+            with pytest.raises(ValueError):
+                await panel.handle(store, None, ad.native_config, dict(params, sha256="stale"))
+        if text or history:
+            archive = json.loads(store.verify(item).read_bytes())
+            assert archive["items"][0]["text"] == ("确认" if history else "确认工期")
+            assert "private-link" not in str(archive)
+            assert item["archive_type"] == "chat"
+        else:
+            assert item["filename"] == (
+                "report.txt" if file else "架构图.mp4" if video else "架构图.png"
+            )
+            assert store.verify(item).read_bytes() == data
+            if video:
+                assert item["media_variant"] == ("normal" if case == "normal_video" else "original")
+        assert item["dir_id"] == "inbox" and item["source_message_id"] == "pic"
+        assert item["source_thread"] == thread
+        if group:
+            assert not json.loads(await plugin.wechat_search_attachments(event))["items"]
+    finally:
+        await ad.terminate()
+
+
+async def test_archive_upgrade_and_preview_chunks(tmp_path):
+    import base64
+    import sqlite3
+
+    cfg = module("config").NativeConfig.from_dict(
+        dict(
+            server_url="http://localhost",
+            account_id="a",
+            token_file="t",
+            enable_attachments=True,
+            attachments_dir=str(tmp_path),
+        )
+    )
+    kv = KV()
+    library = module("attachment_store").library
+    store = await library(kv, cfg, "one")
+    content = b"x" * (1024 * 1024)
+    path = store.temp()
+    path.write_bytes(content)
+    row = store.save({"title": "旧附件"}, store.stage(path, "clip.mp4"))
+    with sqlite3.connect(store.db) as db:
+        for key in ("source_sender", "source_time", "archive_type", "media_variant"):
+            db.execute(f"alter table attachments drop column {key}")
+    db.close()
+    store = await library(kv, cfg, "one")
+    assert store.get(row["id"])["source_sender"] is None
+
+    async def chunk(offset):
+        data = await module("attachment_panel").handle(
+            store,
+            None,
+            cfg,
+            dict(action="preview", id=row["id"], sha256=row["sha256"], offset=offset),
+        )
+        return base64.b64decode(data["data"])
+
+    first = await chunk(0)
+    assert len(first) < len(content)
+    assert first + await chunk(len(first)) == content
+    with pytest.raises(ValueError):
+        await chunk(-1)
+    with pytest.raises(ValueError):
+        store.temp(100 * 1024**2 + 1)
+    reserved = store.temp(100 * 1024**2)
+    store.discard(reserved)
+
+
+@pytest.mark.parametrize("case", ["too_large", "transfer_failed", "recalled", "hvc1"])
+async def test_video_fetch_fallback_and_hvc1_brand(serve, tmp_path, case):
+    from aiohttp import web
+    from test_native_client import media_asset
+    from test_send_video import MOVIE_BOXES, MP4, box
+
+    native_client = module("native_client")
+    hvc1_mp4 = box(b"ftyp", b"hvc1\0\0\0\0") + MOVIE_BOXES
+    if case == "hvc1":
+        assert native_client._video_content_type(hvc1_mp4) == "video/mp4"
+        assets = [
+            media_asset(
+                "orig",
+                message_id="vid",
+                accountId="a",
+                data=hvc1_mp4,
+                kind="video",
+                variant="original",
+                state="available",
+                content_type="video/mp4",
+            )
+        ]
+    else:
+        orig = media_asset(
+            "orig",
+            message_id="vid",
+            accountId="a",
+            data=MP4,
+            kind="video",
+            variant="original",
+            state="remote" if case == "transfer_failed" else "available",
+            content_type="video/mp4",
+        )
+        if case == "too_large":
+            orig["byteLength"] = 10000
+            orig["advertisedByteLength"] = 10000
+        norm = media_asset(
+            "norm",
+            message_id="vid",
+            accountId="a",
+            data=MP4,
+            kind="video",
+            variant="normal",
+            state="available",
+            content_type="video/mp4",
+        )
+        assets = [orig, norm]
+    transferred = False
+
+    async def handler(req):
+        nonlocal transferred
+        if req.path.endswith("/messages/vid/media"):
+            if case == "transfer_failed" and transferred:
+                return web.json_response(
+                    dict(items=[dict(assets[0], state="expired"), assets[1]])
+                )
+            return web.json_response(dict(items=assets))
+        if req.path.endswith("/messages/vid/media-transfers"):
+            transferred = True
+            return web.json_response(
+                dict(id="job", state="completed", accountId="a", assetId="orig", messageId="vid")
+            )
+        if req.path.endswith("/media/orig/content"):
+            if case == "recalled":
+                return web.json_response({"error": {"code": "message_recalled"}}, status=410)
+            return web.Response(body=hvc1_mp4 if case == "hvc1" else MP4, content_type="video/mp4")
+        assert req.path.endswith("/media/norm/content")
+        return web.Response(body=MP4, content_type="video/mp4")
+
+    dest = tmp_path / "out.bin"
+    async with native_client.NativeClient(await serve(handler), "a", "token") as client:
+        if case == "recalled":
+            with pytest.raises(native_client.NativeAPIError) as exc:
+                await client.fetch_file("vid", dest, max_bytes=len(MP4) + 100, video=True)
+            assert exc.value.code == "message_recalled"
+            return
+        suffix, _, variant = await client.fetch_file(
+            "vid", dest, max_bytes=len(hvc1_mp4) + 100, video=True
+        )
+        assert suffix == "mp4"
+        assert variant == ("original" if case == "hvc1" else "normal")
+        assert dest.read_bytes() == (hvc1_mp4 if case == "hvc1" else MP4)
+
+
+@pytest.mark.parametrize(
+    ("kind", "title", "expected"), [(43, ".mp4", "视频.mp4"), (1, ".json", "聊天记录.json")]
+)
+async def test_archive_empty_stem_filename_fallback(serve, tmp_path, kind, title, expected):
+    import json
+
+    from aiohttp import web
+    from test_adapter import make_adapter, message, native_event
+    from test_native_client import media_asset
+    from test_send_video import MP4
+
+    original = message(
+        id="src",
+        serverId="899",
+        senderId="user",
+        threadId="peer",
+        type=kind,
+        body="确认" if kind == 1 else None,
+    )
+    trigger = message(
+        threadId="peer",
+        type=49,
+        appMessageType=57,
+        quote=dict(
+            serverId="899",
+            senderId="user",
+            type=kind,
+            state="embedded" if kind == 1 else "unsupported",
+            embeddedText="确认" if kind == 1 else None,
+        ),
+        body="保存",
+    )
+    ad, q, _, _ = await make_adapter(
+        serve, tmp_path, trigger, enable_attachments=True, attachments_dir=str(tmp_path)
+    )
+    kv = KV()
+    plugin = object.__new__(module("main").WeChatNativePlugin)
+    plugin.get_kv_data = kv.get_kv_data
+    plugin.put_kv_data = kv.put_kv_data
+
+    async def handler(req):
+        if req.path.endswith("/messages/m1"):
+            return web.json_response(trigger)
+        if req.path.endswith("/messages/src/media"):
+            return web.json_response(
+                dict(
+                    items=[
+                        media_asset(
+                            "asset",
+                            message_id="src",
+                            accountId="a",
+                            data=MP4,
+                            kind="video",
+                            variant="original",
+                            state="available",
+                            content_type="video/mp4",
+                        )
+                    ]
+                )
+            )
+        if req.path.endswith("/media/asset/content"):
+            return web.Response(body=MP4, content_type="video/mp4")
+        if req.path.endswith("/messages"):
+            return web.json_response(dict(items=[original]))
+        return web.json_response(original)
+
+    try:
+        await ad.process_native_event(native_event(trigger))
+        event = await q.get()
+        event.role = "admin"
+        ad.client.api_url = await serve(handler)
+        res = json.loads(await plugin.wechat_save_attachment(event, title))
+        assert res["ok"], res
+        store = await module("attachment_store").library(kv, ad.native_config, ad.meta().id)
+        assert store.get(res["attachment_id"])["filename"] == expected
+    finally:
+        await ad.terminate()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "private",
+        "group",
+        "transfer",
+        "recall",
+        "bad_voice",
+        "too_large",
+        "empty_stem",
+        "recent_rejected",
+    ],
+)
+async def test_save_chat_voice(serve, tmp_path, case):
+    import asyncio
+    import base64
+    import hashlib
+    import json
+
+    from aiohttp import web
+    from astrbot.api.message_components import Reply
+    from test_adapter import make_adapter, message, native_event
+    from test_tool_policy import apply, names
+    from test_voice import WAV
+
+    group = case == "group"
+    thread = "team@chatroom" if group else "peer"
+    sender = "other" if group else "user"
+    original = message(id="vsrc", serverId="899", senderId=sender, threadId=thread, type=34)
+    original["body"] = None
+    ref = dict(serverId="899", senderId=sender, type=34, state="unsupported")
+    trigger = message(
+        threadId=thread,
+        type=49,
+        appMessageType=57,
+        quote=ref,
+        mentions=dict(state="known", self=group),
+        body="保存这段语音",
+    )
+    if case == "recent_rejected":
+        trigger = message(threadId=thread, body="保存刚才的语音")
+    opts = dict(enable_attachments=True, attachments_dir=str(tmp_path))
+    if case == "too_large":
+        opts["attachment_max_mb"] = 1
+    ad, q, _, _ = await make_adapter(serve, tmp_path, trigger, **opts)
+    ad.state.accept("1", "vsrc", thread, "899", "ignored")
+    kv = KV()
+    plugin = object.__new__(module("main").WeChatNativePlugin)
+    plugin.get_kv_data = kv.get_kv_data
+    plugin.put_kv_data = kv.put_kv_data
+    data = WAV
+    transferred = False
+    saving = False
+
+    async def handler(req):
+        nonlocal transferred
+        if req.path.endswith("/messages/m1"):
+            return web.json_response(trigger)
+        if req.path.endswith("/messages"):
+            return web.json_response(dict(items=[original]))
+        if req.path.endswith("/messages/vsrc"):
+            return web.json_response(original)
+        if req.path.endswith("/messages/vsrc/media-transfers"):
+            assert await req.json() == dict(messageId="vsrc", assetId="vasset", quality="normal")
+            transferred = True
+            return web.json_response(
+                dict(id="job", state="completed", accountId="a", assetId="vasset", messageId="vsrc")
+            )
+        if req.path.endswith("/messages/vsrc/media"):
+            payload = (
+                b"broken"
+                if saving and case == "bad_voice"
+                else b"x" * (1024**2 + 16)
+                if saving and case == "too_large"
+                else data
+            )
+            state = "remote" if saving and case == "transfer" and not transferred else "available"
+            return web.json_response(
+                dict(
+                    items=[
+                        dict(
+                            id="vasset",
+                            messageId="vsrc",
+                            accountId="a",
+                            kind="voice",
+                            variant="normal",
+                            state=state,
+                            byteLength=len(payload),
+                            sha256=hashlib.sha256(payload).hexdigest(),
+                        )
+                    ]
+                )
+            )
+        assert req.path.endswith("/media/vasset/content")
+        if saving and case == "recall":
+            original["recall"] = {"state": "recalled"}
+        payload = (
+            b"broken"
+            if saving and case == "bad_voice"
+            else b"x" * (1024**2 + 16)
+            if saving and case == "too_large"
+            else data
+        )
+        return web.Response(body=payload, content_type="audio/wav")
+
+    try:
+        ad.client.api_url = await serve(handler)
+        await ad.process_native_event(native_event(trigger, "2"))
+        event = await asyncio.wait_for(q.get(), 2)
+        if case != "recent_rejected":
+            reply = next(x for x in event.get_messages() if isinstance(x, Reply))
+            assert reply.message_str == "[语音]"
+        tool = "wechat_save_attachment"
+        assert tool not in names(apply(event))
+        assert not json.loads(await plugin.wechat_save_attachment(event, "客户确认"))["ok"]
+        event.role = "admin"
+        if group:
+            assert tool in names(apply(event))
+            event.message_obj.raw_message["mentions"]["self"] = False
+            assert tool not in names(apply(event))
+            event.message_obj.raw_message["mentions"]["self"] = True
+            assert not json.loads(
+                await plugin.wechat_save_attachment(event, "客户确认", dir_id="public")
+            )["ok"]
+        saving = True
+        title = ".wav" if case == "empty_stem" else "客户确认"
+        result = json.loads(await plugin.wechat_save_attachment(event, title))
+        store = await module("attachment_store").library(kv, ad.native_config, ad.meta().id)
+        if case in ("recall", "bad_voice", "too_large", "recent_rejected"):
+            assert not result["ok"] and not store.rows()
+            assert store.stats()["reserved"] == 0
+            return
+        assert result["ok"], result
+        item = store.get(result["attachment_id"])
+        assert item["filename"] == ("语音.wav" if case == "empty_stem" else "客户确认.wav")
+        assert item["ext"] == "wav" and item["media_variant"] is None
+        assert item["source_sender"] == sender and item["source_time"]
+        assert item["source_message_id"] == "vsrc" and item["dir_id"] == "inbox"
+        assert store.verify(item).read_bytes() == WAV
+        if case == "transfer":
+            assert transferred
+        panel = module("attachment_panel")
+        preview = await panel.handle(
+            store,
+            None,
+            ad.native_config,
+            dict(action="preview", id=item["id"], sha256=item["sha256"], offset=0),
+        )
+        assert base64.b64decode(preview["data"]) == WAV
+    finally:
+        await ad.terminate()

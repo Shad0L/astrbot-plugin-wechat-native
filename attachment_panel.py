@@ -1,6 +1,7 @@
 """Attachment metadata for panel and chat imports."""
 
 import asyncio
+import base64
 import json
 import re
 import zipfile
@@ -195,6 +196,33 @@ async def upload(store):
         raise
 
 
+def preview_chunk(store, item, offset):
+    # Plugin View's download bridge only saves to disk. Bound each authenticated JSON response.
+    if item["archive_type"] != "chat" and item["ext"] not in {
+        "mp4",
+        "mov",
+        "wav",
+        "mp3",
+        "m4a",
+        "ogg",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "webp",
+    }:
+        raise ValueError
+    if type(offset) is not int or not 0 <= offset < item["byte_size"]:
+        raise ValueError
+    path = store.verify(item) if offset == 0 else store.blob(item["sha256"])
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        chunk = stream.read(min(768 * 1024, item["byte_size"] - offset))
+    if not chunk:
+        raise ValueError
+    return dict(data=base64.b64encode(chunk).decode("ascii"))
+
+
 async def handle(store, context, cfg, v):
     action = v["action"]
     i = v.get("id")
@@ -208,6 +236,15 @@ async def handle(store, context, cfg, v):
             blocked_extensions=sorted(BLOCKED),
             auto=cfg.attachment_auto_describe,
         )
+    if action == "preview":
+        item = store.get(i)
+        if item["sha256"] != v["sha256"]:
+            raise ValueError
+        return await asyncio.to_thread(preview_chunk, store, item, v["offset"])
+    if action == "source_names":
+        item = store.get(i)
+        ids = {item["source_sender"], item["source_thread"]} - {None, ""}
+        return dict(names=await target_names(cfg, list(ids)))
     if action == "detail":
         return dict(item=store.get(i))
     if action == "target_names":

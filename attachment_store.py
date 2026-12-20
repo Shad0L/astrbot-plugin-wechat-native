@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS attachments (
     source_thread TEXT,
     source_message_id TEXT,
     source_server_id TEXT,
+    source_sender TEXT,
+    source_time TEXT,
+    archive_type TEXT,
+    media_variant TEXT,
     created_by TEXT NOT NULL,
     send_count INTEGER NOT NULL DEFAULT 0,
     last_sent_at REAL,
@@ -203,6 +207,10 @@ class AttachmentStore:
                     and binding["id"] != self.uid
                 ):
                     raise ValueError("附件库身份不匹配")
+                columns = {row["name"] for row in db.execute("pragma table_info(attachments)")}
+                for key in ("source_sender", "source_time", "archive_type", "media_variant"):
+                    if key not in columns:
+                        db.execute(f"alter table attachments add column {key} TEXT")
                 meta_path = self.root / "instance.json"
                 metadata = json.dumps(
                     dict(bot_id=bot, account_id=account_id, library_id=self.uid, schema_version=1)
@@ -375,7 +383,7 @@ class AttachmentStore:
                 db.execute("delete from attachments where id=?", (i,))
             self._gc(a["sha256"])
 
-    def save(self, v, token=None, *, creator="dashboard", source=None):
+    def save(self, v, token=None, *, creator="dashboard", source=None, media_variant=None):
         now = time.time()
         with self.lock:
             old = self.get(v["id"]) if v.get("id") else {}
@@ -394,6 +402,13 @@ class AttachmentStore:
                 p, entry = self.staged(token)
                 a.update(entry)
                 a.update(
+                    source_kind="chat" if source else "panel",
+                    source_sender=(source or {}).get("senderId"),
+                    source_time=(source or {}).get("createdAt"),
+                    archive_type="chat"
+                    if source and (source.get("type") == 1 or source.get("chatHistory"))
+                    else None,
+                    media_variant=media_variant,
                     source_thread=(source or {}).get("threadId"),
                     source_message_id=(source or {}).get("id"),
                     source_server_id=(source or {}).get("serverId"),

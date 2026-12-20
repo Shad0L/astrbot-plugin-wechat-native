@@ -145,17 +145,48 @@ function aliasEditor(form,initial) {
   return {set,commit,current:()=>[...values,input.value]};
 }
 
-function attachmentStats(a) {
+function category(a) {
+  if(a.archive_type==="chat")return "chat";
+  if(["mp4","mov"].includes(a.ext))return "video";
+  if(["wav","mp3","m4a","ogg"].includes(a.ext))return "audio";
+  if(["jpg","jpeg","png","gif","webp"].includes(a.ext))return "image";
+  if(["pdf","doc","docx","ppt","pptx","xls","xlsx","txt","csv","md"].includes(a.ext))return "doc";
+  return "other";
+}
+
+function conversation(parent,items) {
+  const labels={image:"图片",file:"文件",voice:"语音",video:"视频",chat_history:"聊天记录",link:"链接"};
+  for(const entry of items){
+    const line=group("archive-entry");
+    line.append(el("small",[entry.senderName||"未知发言人",entry.sentAtText||entry.sentAt].filter(Boolean).join(" · ")));
+    const marker=entry.kind==="text"?"":"["+(labels[entry.kind]||"其他消息")+"]";
+    line.append(el("p",[marker,entry.title,entry.text].filter(Boolean).join(" ")));
+    if(entry.items)conversation(line,entry.items);
+    parent.append(line);
+  }
+}
+
+function attachmentStats(a,call) {
   const info=el("details","","fold af-audit"), fields=el("dl","","audit-dl");
   const source=a.source_kind==="chat"
     ? ["微信保存",a.source_thread,a.source_message_id].filter(Boolean).join(" / ")
     : "管理面板上传";
   for(const [label,value] of [
     ["文件名",a.filename],["原件版本","#"+(a.file_revision||1)],["SHA-256",a.sha256],
-    ["MIME",a.mime_type],["来源方式",source],["保存时间",date(a.created_at)],
+    ["MIME",a.mime_type],["来源方式",source],
+    ...(a.source_kind==="chat"?[["原消息发送人",a.source_sender],["原消息时间",a.source_time?new Date(a.source_time).toLocaleString():"—"],
+      ["微信消息 ID",a.source_server_id],["保存人",a.created_by]]:[]),
+    ...(a.media_variant?[["视频版本",a.media_variant==="original"?"原画":"普通"]]:[]),
+    ["保存时间",date(a.created_at)],
     ["最近替换时间",date(a.replaced_at)],["最近发送时间",date(a.last_sent_at)],
     ["发送次数","共 "+(a.send_count||0)+" 次"]
   ]) fields.append(el("dt",label),el("dd",value||"—",["SHA-256","MIME"].includes(label)?"af-mono":""));
+  if(a.source_thread)info.addEventListener("toggle",async()=>{
+    const res=await call("source_names",{id:a.id});
+    if(!res?.names||!info.isConnected)return;
+    const names=[a.source_thread,a.source_sender].map(id=>res.names[id]).filter(Boolean);
+    if(names.length)fields.prepend(el("dt","当前名称"),el("dd",names.join(" / ")));
+  },{once:true});
   info.append(el("summary","原件校验与发送统计"),fields);
   return info;
 }
@@ -199,6 +230,7 @@ export function createAttachments(bridge,select) {
       filters.append(control);
       return control;
     }
+    const type=filter("category",{all:"全部类型",doc:"文档",image:"图片",video:"视频",audio:"语音",chat:"聊天记录",other:"其他"});
     const source=filter("source",{all:"全部来源",chat:"微信保存",panel:"面板上传"});
     const status=filter("filter",{all:"全部状态",active:"已启用",disabled:"已停用"});
     center.append(strip,filters,list);
@@ -307,6 +339,7 @@ export function createAttachments(bridge,select) {
         button("编辑目录权限",()=>directory(d),"btn btn-sm","edit"),
         button("删除",()=>deleteDirectory(d),"btn btn-sm btn-danger-outline","trash")));
       const items=data.items.filter(a=>(!folder||a.dir_id===folder) &&
+        (type.value==="all"||category(a)===type.value) &&
         (source.value==="all"||a.source_kind===source.value) &&
         (status.value==="all"||a.status===status.value) &&
         [a.title,a.filename,a.when_to_send,a.summary,dir(a.dir_id).name,...a.aliases].join(" ").toLowerCase().includes(search.value.trim().toLowerCase()));
@@ -335,12 +368,12 @@ export function createAttachments(bridge,select) {
       if(item)editor(detail,item);
       else {
         list.append(group("empty-state",icon("folder"),el("p","当前筛选条件下没有匹配的附件"),
-          button("清空筛选条件",()=>{search.value="";source.value=status.value="all";folder="";render();},"btn btn-sm btn-soft")));
+          button("清空筛选条件",()=>{search.value="";type.value=source.value=status.value="all";folder="";render();},"btn btn-sm btn-soft")));
         detail.append(group("empty-state",el("p","选择附件查看详情与编辑")));
         layout.classList.remove("mobile-detail");
       }
     }
-    for(const f of [search,source,status])f.oninput=render;
+    for(const f of [search,type,source,status])f.oninput=render;
     function directory(d) {
       const {dlg,body}=modal(d?"编辑目录权限":"新建目录");
       const name=field(body,"名称","name",d?.name,"text",60);
@@ -444,9 +477,79 @@ export function createAttachments(bridge,select) {
       confirmChange("删除目录「"+d.name+"」？附件将移回仅管理员可见的待整理区。",()=>save("dir_delete",{id:d.id}));
     }
 
+    const INLINE_VIDEO_WARN_BYTES = 25 * 1024 * 1024;
+    async function downloadAttachment(a) {
+      try {await bridge.download(endpoint+"/download",{bot_id,attachment_id:a.id},a.filename);}
+      catch {error("无法下载原件");}
+    }
+    async function openPreview(a) {
+      const {dlg,body}=modal(a.title);
+      async function loadPreview() {
+        const progress=el("p","正在校验原件…","field-hint");
+        body.replaceChildren(progress);
+        const parts=[];
+        try {
+          for(let offset=0;offset<a.byte_size;){
+            const res=await call("preview",{id:a.id,sha256:a.sha256,offset});
+            if(!dlg.open||!valid())return;
+            if(!res?.data)throw new Error();
+            const raw=atob(res.data);
+            const part=new Uint8Array(raw.length);
+            for(let i=0;i<raw.length;i++)part[i]=raw.charCodeAt(i);
+            parts.push(part);
+            offset+=part.length;
+            progress.textContent="正在加载 "+Math.round(offset/a.byte_size*100)+"%";
+          }
+          if(category(a)==="chat"){
+            const archive=JSON.parse(await new Blob(parts).text());
+            conversation(body,archive.items);
+            progress.remove();
+            return;
+          }
+          const video=category(a)==="video";
+          const audio=category(a)==="audio";
+          const audioMime={wav:"audio/wav",mp3:"audio/mpeg",m4a:"audio/mp4",ogg:"audio/ogg"};
+          const mime=video
+            ?(a.ext==="mp4"?"video/mp4":"video/quicktime")
+            :audio
+              ?audioMime[a.ext]
+              :"image/"+(a.ext==="jpg"?"jpeg":a.ext);
+          const url=URL.createObjectURL(new Blob(parts,{type:mime}));
+          const media=el(video?"video":audio?"audio":"img","",audio?"archive-audio":"archive-media");
+          dlg.addEventListener("close",()=>{
+            if(video||audio)media.pause();
+            media.removeAttribute("src");
+            URL.revokeObjectURL(url);
+          },{once:true});
+          media.onerror=()=>{progress.textContent="浏览器无法预览此格式，请下载原件。";};
+          if(video||audio){
+            media.controls=true;
+            media.preload="auto";
+            if(video)media.playsInline=true;
+          }
+          media.src=url;
+          progress.textContent=a.filename+" · "+bytes(a.byte_size);
+          body.prepend(media);
+        } catch {progress.textContent="无法预览，请刷新后重试或下载原件。";}
+      }
+      if(category(a)==="video"&&a.byte_size>INLINE_VIDEO_WARN_BYTES){
+        body.append(
+          el("p","该视频较大（"+bytes(a.byte_size)+"），在线播放需完整加载到浏览器内存，建议直接下载观看。","field-hint"),
+          row(
+            button("下载原件",()=>downloadAttachment(a),"btn btn-primary","download"),
+            button("仍要在线播放",loadPreview,"btn btn-soft")
+          )
+        );
+        return;
+      }
+      await loadPreview();
+    }
+
     function editor(parent,a,token,dlg) {
       const editing=!token;
       const form=group(editing?"insp-body":"form-grid");
+      const previewLabel={chat:"查看对话",video:"播放视频",audio:"播放语音",image:"查看图片"}[category(a)];
+      if(editing&&previewLabel)form.append(button(previewLabel,()=>openPreview(a),"btn btn-soft"));
       const active=field(form,"启用附件","status",a.status==="active","checkbox");
       const stateText=active.nextElementSibling;
       const updateState=()=>{stateText.textContent=active.checked?"已启用":"已停用";};
@@ -462,10 +565,7 @@ export function createAttachments(bridge,select) {
         const identity=group("insp-identity",badge(a),group("",el("h2",a.title),
           group("insp-id-line",el("code",a.id,"mono"),copy,"· v"+(a.file_revision||1)+" · "+bytes(a.byte_size))));
         const quick=group("insp-quick-btns",button("替换新版",()=>upload(a),"btn btn-sm","refresh"),
-          button("下载",async()=>{
-            try {await bridge.download(endpoint+"/download",{bot_id,attachment_id:a.id},a.filename);}
-            catch {error("无法下载原件");}
-          },"btn btn-sm","download"),
+          button("下载",()=>downloadAttachment(a),"btn btn-sm","download"),
           button("删除",()=>confirmChange("确认删除「"+a.title+"」及无引用的原件？",()=>save("delete",{id:a.id})),"btn btn-sm btn-danger-outline","trash"));
         parent.prepend(button("返回列表",()=>layout.classList.remove("mobile-detail"),"btn btn-sm back-btn","left"),
           group("insp-head",identity,group("insp-quick",active.parentElement,quick)));
@@ -514,7 +614,7 @@ export function createAttachments(bridge,select) {
         form.append(el("small","请核对草稿。已发送的数据无法撤回。"+(m.suggested_dir_id?"建议目录："+dir(m.suggested_dir_id)?.name:"")));
       }
 
-      if(editing)form.append(attachmentStats(a));
+      if(editing)form.append(attachmentStats(a,call));
       const actions=row(button(editing?"放弃修改":"取消",()=>editing?editor(parent,a):dlg.close()),
         button(editing?"保存修改":"入库",()=>{
           const v={id:a.id,upload_id:token,status:active.checked?"active":"disabled",title:title.value.trim(),

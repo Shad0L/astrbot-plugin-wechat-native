@@ -158,6 +158,13 @@
   .dir-strip-desc { font-size: 12px; color: var(--muted); }
   .dir-strip-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 
+  .archive-media {display:block;width:100%;max-height:60vh;object-fit:contain;background:#101722;border-radius:10px}
+  .archive-audio {display:block;width:100%}
+  .archive-entry {padding:6px 0;overflow-wrap:anywhere}
+  .archive-entry small {color:var(--muted)}
+  .archive-entry p {margin:5px 0;padding:10px 14px;background:var(--canvas);border-radius:0 12px 12px 12px;white-space:pre-wrap}
+  .archive-entry .archive-entry {margin-left:12px;border-left:2px solid var(--border);padding-left:10px}
+
   .filter-bar {
     display: flex;
     align-items: center;

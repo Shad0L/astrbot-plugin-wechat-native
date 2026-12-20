@@ -336,6 +336,16 @@ def convert_message(
         ):
             name = re.sub(r"[\x00-\x1f\x7f/\\]", "_", str(quote.get("embeddedText") or ""))[:120]
             quoted_text = f"[文件] {name}"
+        elif getattr(config, "enable_attachments", False) and quote.get("type") == 43:
+            quoted_text = "[视频]"
+        elif getattr(config, "enable_attachments", False) and quote.get("type") == 34:
+            quoted_text = "[语音]"
+        elif (
+            getattr(config, "enable_attachments", False)
+            and quote.get("type") == 49
+            and quote.get("appMessageType") in (19, 40)
+        ):
+            quoted_text = "[聊天记录]"
         elif state == "unsupported":
             quoted_text = "不支持此引用消息的内容"
             embedded_text = quote.get("embeddedText")

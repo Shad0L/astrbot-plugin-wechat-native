@@ -11,14 +11,14 @@
 - **附件存储**：默认使用 AstrBot 插件数据目录下的 `attachments/`。首次初始化后绑定路径与 `library_id`，已有库缺失、只读或标识不匹配时暂停附件操作并告警。
 - **文件类型范围**：微信对话保存覆盖通用文件消息（`type=49, appMessageType=6`），允许常见文档、办公文件、文本、数据与压缩包格式，按后缀黑名单拦截可执行文件与脚本等高危类型。
 - **面板「附件管理」页签**：面向 Dashboard 管理员提供文件上传、下载、元数据编辑（草稿保存、扩展名只读、放宽可见范围前二次确认）、两段式自动元数据提取（默认仅本地规则提取；默认模型补全由 `attachment_auto_describe=False` 显式控制，私有目录不自动分析正文）、原地版本替换（递增 `file_revision`，保留 `attachment_id` 与所属目录权限）、扁平 1 级目录管理与三档可见范围（仅管理员 / 公开 / 仅指定会话）、容量配额展示与自动后台 GC/完整性维护（平时不占顶栏，仅异常时展示提示条）。
-- **聊天 LLM 工具**：管理员私聊支持引用保存、更新/替换与删除（**群聊内即使管理员发言也拒绝保存/替换/删除**）；已授权的私聊与群聊支持按需检索、目录导航与向当前会话发送原件（`kind="file"`）。
+- **聊天 LLM 工具**：管理员私聊支持引用保存、更新/替换与删除，群聊仅允许 AstrBot 管理员真实 @机器人并引用受支持的原消息保存到「待整理」；已授权的私聊与群聊支持按需检索、目录导航与向当前会话发送原件（`kind="file"`）。
 - **发送策略与风控**：采用机器人级全局配置 `attachment_send_mode`（默认 `explicit`，仅用户明确索取时发送；可选 `proactive` 允许命中场景主动附送）与 `attachment_group_cooldown_seconds`（默认 `300` 秒），单条触发消息最多发送 1 个附件，不在单文件或目录上重复配置。
 
 ### 明确非目标（Phase 1 不做）
 
 - **不以微信原生收藏作为附件库后端**：经核对 `agent-wechat` v4.12.1 OpenAPI，`GET /favorites` 无文本检索；`POST /favorites` 的 `messageId` 不支持直接收藏文件消息（只能包装为 `note.blocks`）；新建笔记无 `Idempotency-Key`，超时易重复创建；`PUT /favorites/{id}/note` 在手机端改动后会返回 `-435` 生成冲突副本；所有写接口要求 `admin` scope；二次发送还需经微信 CDN 下载再上传，延迟与失败点翻倍。现有 [favorite_notes.py](../favorite_notes.py) 保持独立不变。
 - **不做动态文件生成、通用 AstrBot `File` 组件适配与向量库（RAG）**：不引入嵌入模型、外部对象存储或独立前端构建链。
-- **首版不开放普通用户自助保存**：聊天侧保存、替换、删除仅限 AstrBot 管理员私聊，避免刷爆磁盘或产生归属争议；普通用户私聊个人隔离收藏库留待 Phase 2。
+- **首版不开放普通用户自助保存**：聊天侧保存仅限 AstrBot 管理员，替换、删除还须私聊，避免刷爆磁盘或产生归属争议；普通用户私聊个人隔离收藏库留待 Phase 2。
 - **面板不做主动群发/推发工具**：面板仅负责文件库维护、目录组织与授权配置，实际发送统一由微信对话触发。
 - **不做宿主机目录后台自动扫描**：首版仅通过面板上传与微信对话引用入库；可选的手动触发 `import/` 扫描按钮留待后续按需评估。
 
@@ -115,7 +115,7 @@ instance_key = hashlib.sha256(
 - **与消息日志解耦**：文件名、别名、目录描述、用途说明与授权关系只存在 `library.sqlite3`。[state.py](../state.py) 保持仅存 ID、游标与回执（`action_intents` 与 `sends`），不落盘文件名或描述正文。
 - **自动维护与安全 GC**：后台定期/启动清理跳过仍在活跃租约内的 `tmp/` 文件；对落盘后提交前中断留下的孤立 blob 实施**至少 10 分钟宽限期**，并在删除前于协调锁内二次复核 SQLite 引用计数为零（杜绝并发同内容入库时误删刚落盘的 blob）。面板顶栏**不**常驻「空间自检 / GC」按钮；仅当检测到孤立残片、缺失或损坏 blob 时，在面板顶部展示异常提示条并提供一键清理或重新上传引导。
 - **容量与流式约束**：
-  - 单文件上限：`attachment_max_mb`（默认 `25`，合法范围 `1–100` MiB），实际生效取 `min(attachment_max_mb * 1 MiB, capabilities.mediaUploadMaxBytes, capabilities.mediaSendMaxBytes["file"])`。
+  - 单文件上限：`attachment_max_mb`（默认 `100`，合法范围 `1–100` MiB）。视频和对话归档按剩余配额及单附件上限校验，文件发送时取 `min(attachment_max_mb * 1 MiB, capabilities.mediaUploadMaxBytes, capabilities.mediaSendMaxBytes["file"])`。
   - 实例总配额：`attachment_quota_mb`（默认 `1024` MiB，合法范围 `50–102400` MiB），按去重后 `blobs/` 实际字节数加在途 `tmp/` 预留空间计算。
   - 服务端流式（浏览器桥接会先读取完整文件）：面板上传走 `PluginUploadFile.save(dest, max_bytes=...)`，面板下载走 `file_response`，Native 拉取与上传改为流式文件读写，避免大文件在小型 Docker 容器中触发 OOM。
 
@@ -150,6 +150,7 @@ instance_key = hashlib.sha256(
 | 原件属性 | `sha256` / `byte_size` / `mime_type` / `ext` | 写入时计算 | 与 `blobs/` 一一对应并用于发送前校验 |
 | 审计与统计 | `source_kind` | `panel` / `chat` | 区分面板上传与微信对话保存 |
 | | `source_thread` / `source_message_id` / `source_server_id` | 可空 | 对话来源追溯标识（**不存聊天正文**）；面板上传为空 |
+| | `source_sender` / `source_time` / `archive_type` / `media_variant` | 可空 | 原消息发送人、时间、对话归档标志和视频实际版本。旧库打开时添加字段 |
 | | `created_by` / `send_count` / `last_sent_at` / `replaced_at` / `created_at` / `updated_at` | 系统维护 | 供面板展示来源方式、保存/最近替换/最近发送时间与发送次数 |
 
 ### 4.3 核心表结构（4 张表）
@@ -186,6 +187,10 @@ CREATE TABLE IF NOT EXISTS attachments (
     source_thread TEXT,
     source_message_id TEXT,
     source_server_id TEXT,
+    source_sender TEXT,
+    source_time TEXT,
+    archive_type TEXT,
+    media_variant TEXT,
     created_by TEXT NOT NULL,
     send_count INTEGER NOT NULL DEFAULT 0,
     last_sent_at REAL,
@@ -267,7 +272,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 | --- | --- | --- |
 | `wechat_search_attachments(query="", dir_id="", limit=0, offset=0)` | `enable_attachments=True` 且通过 `tool_support.context` 准入（排除 `@im.chatroom`） | 按权限裁剪后检索或浏览目录；结果绑定至 `(account, thread, sender)` 短期候选缓存（含 `file_revision`）；`limit=0` 表示自动策略（无筛选小库最多 12 份），续查传入 `offset=next_offset`，显式 `limit` 范围 `1–12` |
 | `wechat_send_attachment(attachment_id, expected_revision=0)` | 同上 | 仅向当前会话 `ctx.thread` 发送原件（无收件人参数）；要求当前会话有效候选，传入时额外核对 `expected_revision`（正整数）以防同 ID 原地替换后串发新版 |
-| `wechat_save_attachment(title, when_to_send="", aliases="", dir_id="inbox", summary="", version_note="")` | 仅 AstrBot 管理员私聊 + `enable_attachments=True` + `enable_media=True` | 从当前引用文件消息（或同私聊唯一近期文件，TTL 默认 300s）保存原件并写入元数据 |
+| `wechat_save_attachment(title, when_to_send="", aliases="", dir_id="inbox", summary="", version_note="")` | 仅 AstrBot 管理员 + `enable_attachments=True` + `enable_media=True` | 保存引用的图片、文件、原生视频、语音、文字或合并转发记录。群聊须真实 @机器人且只能保存到 inbox。仅私聊可省略引用，限本人 300 秒内唯一一份图片或文件 |
 | `wechat_update_attachment(attachment_id, title="", when_to_send="", aliases="", summary="", version_note="", dir_id="", replace_file=False)` | 仅 AstrBot 管理员私聊 + `enable_attachments=True` | 更新元数据；移动 `dir_id` 即同步切换为目标目录权限；`replace_file=True` 时从当前引用文件消息原地替换原件（须 `enable_media=True`） |
 | `wechat_delete_attachment(attachment_id)` | 仅 AstrBot 管理员私聊 + `enable_attachments=True` | 删除附件记录并在旧 `sha256` 无引用时回收 blob |
 
@@ -307,7 +312,8 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
   4. 盘上读取与哈希校验在 `_send_lock` 外完成，进入发送边界时通过 `track_send_task`、`loop_guard.gate` 与 `_send_lock` 记录 `action_intents`（`attachment_send`）和 `sends` 幂等键，**并在 `POST /uploads` 前以及 `NativeClient._send_media` 的 `before_send` 回调（即上传完成、`POST /sends` 提交前）二次复核**：当前会话授权未撤销、目录未移回私有、`status == 'active'`、`file_revision` 未递增、以及触发消息与引用消息身份及撤回状态有效。任一项失配立即中止且不提交 `POST /sends`；
   5. `accepted` 仅表示 Native 已受理，不代表对方已下载或查看；已提交但结果未知/超时保留 `needs_review` 并禁止自动重发，仅按原幂等键核查。发送成功后原子递增 `send_count` 与 `last_sent_at`。
 - **保存与撤回**：
-  - 引用或近期文件必须为当前聊天（仅限管理员私聊；群聊内即使管理员发言也拒绝）、`type=49, appMessageType=6` 且未撤回/未删除；若命中 `FILE_UPLOAD_NOTICE_APP_TYPES = (74, 131)`（上传占位），提示用户等待微信上传完成后重试。
+  - 原消息须来自当前聊天且未被撤回或删除。文字（`type=1`）和合并转发（`49/19`、`49/40`）只归档显式引用的内容到 JSON 文件，聊天正文不写入日志或消息库。合并记录标记截断时拒绝入库。原生视频（`type=43`）须显式引用，流式下载原画或普通版本，校验 MP4/MOV 容器，记录实际版本。语音（`type=34`）须显式引用，复用 Native 解码后的 WAV（`audio/wav`）并校核大小、SHA-256 与容器格式（不保存原始 SILK）；开启 `enable_media=True` 时引用语音仍会进入现有媒体/ASR 路径。表情包不入库。
+  - 私聊唯一近期候选仅限图片（`type=3`）或文件（`type=49, appMessageType=6`）。图片复用 Native 图片下载和校验，按实际格式命名，可能仅有预览图。私聊若命中 `FILE_UPLOAD_NOTICE_APP_TYPES = (74, 131)`（上传占位），提示用户等待微信上传完成后重试。
   - 保存拉取前与提交落盘前双检原消息与触发消息未撤回；撤回则立即中止并清理 `tmp/`。
   - 管理员私聊仅简短指令（如“保存一下”）未提供完整说明时，`wechat_save_attachment` 先执行 Stage 1 本地规则提取；**仅当 `attachment_auto_describe=True` 且目标目录非 `admin_only`（`inbox` 为 `admin_only`，默认跳过正文外发）时**才调用默认模型补全描述。回复中附上生成的元数据摘要供核对。
   - **已提交入库的附件副本不受后续聊天消息撤回影响**（明确保存属于资料导入；如需移除请显式删除）。
@@ -366,7 +372,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 | --- | --- | --- |
 | `enable_attachments` | `bool`，`False` | 启用附件库保存、检索与发送工具 |
 | `attachments_dir` | `string`，`""` | 留空时新库使用插件数据目录下的 `attachments/`，已有库沿用绑定路径。自定义目录须已存在且可写 |
-| `attachment_max_mb` | `int`，`25` | 单文件上限（MiB），有效范围 `1–100`；运行时取其与 Native `capabilities` 上限的最小值 |
+|  `attachment_max_mb` | `int`，`100` | 单文件上限（MiB），有效范围 `1–100`。发送时取其与 Native `capabilities` 上限的最小值 |
 | `attachment_quota_mb` | `int`，`1024` | 单机器人实例去重总配额（MiB），有效范围 `50–102400` |
 | `attachment_group_cooldown_seconds` | `int`，`300` | 群聊同附件默认冷却秒数，有效范围 `0–86400` |
 | `attachment_send_mode` | `string`，`"explicit"` | 全局发送模式：`"explicit"`（仅用户明确索取时发送，由模型判断意图）或 `"proactive"`（允许命中场景主动附送） |
@@ -387,7 +393,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 
 - **自动化模拟测试（mock Native + 固定 AstrBot SDK）**：
   - 存储与绑定保护（S3 / S6）：首次绑定 `library_id`、挂载丢失但宿主目录可写时不建空库、只读卷暂停、恢复挂载数据一致；并发同内容入库、删除最后引用同时重新入库、替换期间运行 GC、落盘后提交前中断均无悬空引用且不超配额。
-  - 目录与权限（S7）：扁平 1 级目录与名称唯一约束、`inbox` 固定 `admin_only` 且不可删、三档可见范围（`admin_only` / `public` / `selected`）、移动文件到不同目录即时变更可见范围、删目录迁回 `inbox`（自动收紧为 `admin_only`）、跨群与跨私聊负例隔离、排除 `@im.chatroom`、`status=disabled` 不可检索/不可发、全局 `attachment_send_mode` 切换；**群聊（含管理员发言）拒绝保存/替换/删除**。
+  - 目录与权限（S7）：扁平 1 级目录与名称唯一约束、`inbox` 固定 `admin_only` 且不可删、三档可见范围（`admin_only` / `public` / `selected`）、移动文件到不同目录即时变更可见范围、删目录迁回 `inbox`（自动收紧为 `admin_only`）、跨群与跨私聊负例隔离、排除 `@im.chatroom`、`status=disabled` 不可检索/不可发、全局 `attachment_send_mode` 切换；**群聊仅允许管理员真实 @机器人并引用保存到 inbox，拒绝替换和删除**。
   - 发送前复核与意图边界（S1 / S4）：`POST /uploads` 期间撤销群授权、移回待整理、停用、删除、原地替换递增 `file_revision`、或撤回消息均中止 `POST /sends`；提交响应丢失仅查原幂等键保留 `needs_review`；候选缓存按 `(account, thread, sender)` 隔离（群内他人插话/候选过期不串发）；同一消息并发两次发送仅成功一份；`explicit` 四类对话示例核验。
   - 群回复模式：完整覆盖 `mention`、`all`、`probability`、`disabled` 与 `allowed_groups` 组合（含真实 `@` 与唤醒态检查）。
   - 检索字节预算（S5）：大量中文目录、长描述与转义字符下完整 UTF-8 JSON ≤ 16 KiB，关键词命中优先保留，小库（≤12 份且未指定 `limit`）全部返回且不超字节预算，无未授权目录/数量泄露。
@@ -396,5 +402,5 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
   - 自动元数据识别与引用 PDF 边界（S2）：Stage 1 文件名清洗与版本号正则提取、有界 `PDF`/`TXT`/`MD`/`CSV`/`DOCX`/`PPTX`/`XLSX`/`ZIP` 抽样与 ZIP 炸弹/损坏包拒绝、`attachment_auto_describe=False` 时面板上传/聊天保存/替换三条路径元数据服务零 LLM 调用、`admin_only` 目录默认跳过自动分析、模型超时/异常静默回退至 Stage 1、文档内 Prompt 注入隔离及不改动授权/目录；**单独验证引用 PDF 时既有 `extract_pdf_text` 是否仍向主对话模型注入正文并如实写入用户文档**。
 - **真实账号验收（单独记录，不与 mock 结果混同）**：
   - 管理员私聊保存 PDF、Office 与 ZIP 文件（含扫描版 PDF 引用保存），获授权的私聊与群聊取回原件并确认收件端文件名与字节完整；
-  - 验证群聊保存请求（含管理员在群内发言）与未授权群取件均被拒绝；
+  - 验证管理员在群内真实 @机器人并引用图片或文件可保存到 inbox，普通成员、缺少引用或真实 @ 的群聊保存请求与未授权群取件均被拒绝；
   - 验证 Docker 重启容器后插件数据目录中的附件、目录描述与授权规则完整保留。
