@@ -1,6 +1,6 @@
 # 微信聊天附件管理与发送（#42）
 
-状态：规格已确认，待实现。参考 [讨论稿](attachment-research.md)、[评审与改进清单](attachment-review.md)、[交互样稿](attachment-preview.html)、[Issue #42](https://github.com/neozhu/astrbot-plugin-wechat-native/issues/42)、[agent-wechat v4.12.1 发布说明](https://github.com/thisnick/agent-wechat/releases/tag/v4.12.1)、[v4.12.1 OpenAPI](https://github.com/thisnick/agent-wechat/blob/v4.12.1/interfaces/http/openapi.json)、[群聊管理规格](SPEC-wechat-native-group-management.md) 与 [工具可见性规格](SPEC-wechat-tool-visibility.md)。
+状态：已接入插件，待实机验收。参考 [讨论稿](attachment-research.md)、[评审与改进清单](attachment-review.md)、[交互样稿](attachment-preview.html)、[Issue #42](https://github.com/neozhu/astrbot-plugin-wechat-native/issues/42)、[agent-wechat v4.12.1 发布说明](https://github.com/thisnick/agent-wechat/releases/tag/v4.12.1)、[v4.12.1 OpenAPI](https://github.com/thisnick/agent-wechat/blob/v4.12.1/interfaces/http/openapi.json)、[群聊管理规格](SPEC-wechat-native-group-management.md) 与 [工具可见性规格](SPEC-wechat-tool-visibility.md)。
 
 本方案围绕「独立 Docker `attachments` 数据卷 + WeChat Native 面板『附件管理』页签 + 扁平 1 级目录（1 个目录 = 1 个权限区，三档可见范围）+ 聊天引用保存 / 按需检索 / 授权原件发送」构建完整闭环，让微信机器人从纯文字问答升级为可交付受控资料原件的私聊与群聊智能体。
 
@@ -45,7 +45,7 @@
 | `attachment_store.py`（新增） | 物理卷解析、内容寻址 `blobs/` 流式原子读写、SHA-256 校验、引用计数 GC、`tmp/` 启动清理、配额控制、`library.sqlite3` 读写、中文检索打分与授权解析 | 绝不实例化或修改 [state.py](../state.py) 的 `StateStore` |
 | `attachment_tools.py`（新增） | 5 个 LLM 工具入口、权限与范围校验、渐进式目录视图构造、撤回/来源复核、冷却门控及 `action_intents`/`sends` 对接；私聊简短保存复用共享自动元数据识别服务 | 通过 `tool_support.context` 获取可信身份，发送任务使用 [adapter.py](../adapter.py) 的 `track_send_task` |
 | `attachment_panel.py`（新增） | 面板「附件管理」后端操作（目录 CRUD、流式上传暂存与提交、原地替换、下载、授权编辑器、共享自动元数据识别与隐私开关、异常触发式 GC/完整性修复） | 仅由 `ConnectionView` 在 Dashboard 管理员鉴权后调用；复用 [own_profile.py](../own_profile.py#L41-L63) 的 `context.llm_generate` 模式，零新增第三方依赖；不新建适配器或 `StateStore` |
-| [config.py](../config.py) | 新增 7 个附件配置项默认值、元数据与范围校验 | 保持安全默认（`enable_attachments=False`、`attachment_send_mode="explicit"`、`attachment_auto_describe=False`） |
+| [config.py](../config.py) | 仅展示附件库和自动识别两个开关，其他参数使用运行时默认值并兼容已有配置 | 保持安全默认（`enable_attachments=False`、`attachment_send_mode="explicit"`、`attachment_auto_describe=False`） |
 | [native_client.py](../native_client.py) | 抽出通用流式 `fetch_file` 与泛化流式 `send_file`，先查 `GET /capabilities` 校核 `file` 能力与大小上限 | 沿用超时、大小校验、SHA-256 校验、重定向与代理防护 |
 | [event.py](../event.py) | 引用非 PDF 文件时保留清洗后的 `[文件] <文件名>`，避免被改写为“不支持此引用消息的内容” | 保持现有引用、撤回与消息转换契约 |
 | [adapter.py](../adapter.py) | 开启附件时对引用扫描版/加密/超文本限制 PDF 降级放行；在 `_send_chain` 接入通用文件发送路径 | 复用 `_send_lock`、`loop_guard.gate`、撤回检查与回执状态转换 |
@@ -87,13 +87,13 @@ volumes:
 
 ```python
 instance_key = hashlib.sha256(
-    json.dumps([canonical_api_url, account_id, bot_id]).encode()
+    f"{identity_hash(config)}:{bot_id}".encode()
 ).hexdigest()
 ```
 
 - **首次初始化 vs 重开已有库（Fail-Closed）**：
-  - **首次初始化**（Plugin KV 尚无该 `instance_key` 绑定记录）：若用户显式配置了 `attachments_dir`，则仅使用该路径（不可用直接报错）；若未自定义，优先检查默认挂载 `/AstrBot/data/wechat-native-attachments`，不可写时才回退至 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"`。初始化成功后生成 UUID `library_id` 写入 `library_meta`，并在 Plugin KV 中持久化绑定 `(resolved_path, library_id)`。
-  - **重开已有库**（Plugin KV 已存在绑定记录，或显式配置了 `attachments_dir`）：遇到路径不存在、卷变为只读、目录存在但缺失 `library.sqlite3`（如挂载丢失但宿主目录可写）、或 `library_meta.library_id` 与 Plugin KV 记录不一致时，**必须暂停所有附件读写操作并向面板与工具返回明确告警**，绝不静默回退至其他目录，也绝不在同路径下悄悄创建空库。
+  - **首次初始化**（Plugin KV 尚无该 `instance_key` 绑定记录）：若用户显式配置了 `attachments_dir`，则仅使用已存在的该路径（不可用直接报错）。实例空目录可初始化，已有库须先核验归属再绑定；若未自定义，优先检查默认挂载 `/AstrBot/data/wechat-native-attachments`，不可写时才回退至 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"`。初始化成功后生成 UUID `library_id` 写入 `library_meta`，并在 Plugin KV 中持久化绑定 `(resolved_path, library_id)`。
+  - **重开已有库**（Plugin KV 已存在绑定记录）：遇到路径不存在、卷变为只读、目录存在但缺失 `library.sqlite3`（如挂载丢失但宿主目录可写）、或 `library_meta.library_id` 与 Plugin KV 记录不一致时，**必须暂停所有附件读写操作并向面板与工具返回明确告警**，绝不静默回退至其他目录，也绝不在同路径下悄悄创建空库。
 
 卷内目录结构（严禁用用户文件名或中文目录名拼接磁盘路径）：
 
@@ -119,7 +119,7 @@ instance_key = hashlib.sha256(
 - **容量与流式约束**：
   - 单文件上限：`attachment_max_mb`（默认 `25`，合法范围 `1–100` MiB），实际生效取 `min(attachment_max_mb * 1 MiB, capabilities.mediaUploadMaxBytes, capabilities.mediaSendMaxBytes["file"])`。
   - 实例总配额：`attachment_quota_mb`（默认 `1024` MiB，合法范围 `50–102400` MiB），按去重后 `blobs/` 实际字节数加在途 `tmp/` 预留空间计算。
-  - 全链路流式：面板上传走 `PluginUploadFile.save(dest, max_bytes=...)`，面板下载走 `file_response`，Native 拉取与上传改为流式文件读写，避免大文件在小型 Docker 容器中触发 OOM。
+  - 服务端流式（浏览器桥接会先读取完整文件）：面板上传走 `PluginUploadFile.save(dest, max_bytes=...)`，面板下载走 `file_response`，Native 拉取与上传改为流式文件读写，避免大文件在小型 Docker 容器中触发 OOM。
 
 ## 4. 扁平目录与数据库设计（`library.sqlite3`）
 
@@ -267,8 +267,8 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 
 | 工具名 | 请求级可见条件（稳定） | 核心职责与约束 |
 | --- | --- | --- |
-| `wechat_search_attachments(query="", dir_id="", limit=0)` | `enable_attachments=True` 且通过 `tool_support.context` 准入（排除 `@im.chatroom`） | 按权限裁剪后检索或浏览目录；结果绑定至 `(account, thread, sender)` 短期候选缓存（含 `file_revision`）；`limit=0` 表示自动策略（无筛选小库最多 12 份），显式 `limit` 范围 `1–12` |
-| `wechat_send_attachment(attachment_id, expected_revision=0)` | 同上 | 仅向当前会话 `ctx.thread` 发送原件（无收件人参数）；优先核对本会话候选缓存或 `expected_revision`（正整数）以防同 ID 原地替换后串发新版 |
+| `wechat_search_attachments(query="", dir_id="", limit=0, offset=0)` | `enable_attachments=True` 且通过 `tool_support.context` 准入（排除 `@im.chatroom`） | 按权限裁剪后检索或浏览目录；结果绑定至 `(account, thread, sender)` 短期候选缓存（含 `file_revision`）；`limit=0` 表示自动策略（无筛选小库最多 12 份），续查传入 `offset=next_offset`，显式 `limit` 范围 `1–12` |
+| `wechat_send_attachment(attachment_id, expected_revision=0)` | 同上 | 仅向当前会话 `ctx.thread` 发送原件（无收件人参数）；要求当前会话有效候选，传入时额外核对 `expected_revision`（正整数）以防同 ID 原地替换后串发新版 |
 | `wechat_save_attachment(title, when_to_send="", aliases="", dir_id="inbox", summary="", version_note="")` | 仅 AstrBot 管理员私聊 + `enable_attachments=True` + `enable_media=True` | 从当前引用文件消息（或同私聊唯一近期文件，TTL 默认 300s）保存原件并写入元数据 |
 | `wechat_update_attachment(attachment_id, title="", when_to_send="", aliases="", summary="", version_note="", dir_id="", replace_file=False)` | 仅 AstrBot 管理员私聊 + `enable_attachments=True` | 更新元数据；移动 `dir_id` 即同步切换为目标目录权限；`replace_file=True` 时从当前引用文件消息原地替换原件（须 `enable_media=True`） |
 | `wechat_delete_attachment(attachment_id)` | 仅 AstrBot 管理员私聊 + `enable_attachments=True` | 删除附件记录并在旧 `sha256` 无引用时回收 blob |
@@ -280,7 +280,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 ### 5.2 渐进式目录披露（避免塞爆上下文）
 
 - `on_llm_request` **不**将全量目录或正文注入 system prompt，也不扫描附件库文件数量来切换工具列表（保护 Prompt Cache 前缀稳定）。
-- 模型调用 `wechat_search_attachments(query="", dir_id="", limit=0)` 时（显式 `limit` 为 `1–12` 时始终按显式值截断）：
+- 模型调用 `wechat_search_attachments(query="", dir_id="", limit=0, offset=0)` 时（显式 `limit` 为 `1–12` 时始终按显式值截断）：
   - 若当前会话可见的 `active` 文件总数 **≤ 12** 且 `query=""`、`dir_id=""`、`limit=0`：一次返回可见 `directories` 列表与**全部**（最多 12 份）精简 `items`（仍受下方 16 KiB UTF-8 字节上限约束），减少往返；
   - 若当前会话可见总数 **> 12** 且 `query=""`、`dir_id=""`：返回可见目录地图（`dir_id`、`name`、`description`、`visible_count`）+ 最近更新的少量文件（`limit=0` 时取 `8`），引导模型按 `dir_id` 或关键词下钻。
 - **完整 UTF-8 JSON 字节预算（≤ 16 KiB）**：[tool_support.py](../tool_support.py#L132-L145) 的 `encode()` 超限时只会弹出 `items`，若 `directories` 本身超限可能退化为 `{"status": "not_available"}`。因此 `attachment_tools.py` 必须自行按完整 UTF-8 JSON 字节数分配预算：
@@ -303,7 +303,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
   | 不要给我发报价单 | 不调用发送 |
 
 - **发送链路与两阶段复核**：
-  1. 校验 `attachment_id`、`status == 'active'`、当前 `(ctx.account, ctx.thread, ctx.sender, is_admin)` 授权、`filename` 最终扩展名未变更且不在黑名单、`file_revision` 与本会话候选缓存或 `expected_revision` 一致（版本已变化则拒绝发送并要求重新向用户确认），以及 `blob` 完整性；
+  1. 校验 `attachment_id`、`status == 'active'`、当前 `(ctx.account, ctx.thread, ctx.sender, is_admin)` 授权、`filename` 最终扩展名未变更且不在黑名单、`file_revision` 与本会话候选缓存及显式传入的非零 `expected_revision` 一致（版本已变化则拒绝发送并要求重新向用户确认），以及 `blob` 完整性；
   2. 群聊遵循 `group_reply_mode`（`mention` 须真实 @机器人，`all` 直接响应，`probability` 遵循会话唤醒与主动回复规则，`disabled` 完全禁用）与 `allowed_groups`；
   3. 每条触发消息最多发送 **1** 个附件（并发工具调用以触发消息级互斥锁拦截第二次提交）；群聊内受机器人级 `attachment_group_cooldown_seconds` 冷却约束；
   4. 盘上读取与哈希校验在 `_send_lock` 外完成，进入发送边界时通过 `track_send_task`、`loop_guard.gate` 与 `_send_lock` 记录 `action_intents`（`attachment_send`）和 `sends` 幂等键，**并在 `POST /uploads` 前以及 `NativeClient._send_media` 的 `before_send` 回调（即上传完成、`POST /sends` 提交前）二次复核**：当前会话授权未撤销、目录未移回私有、`status == 'active'`、`file_revision` 未递增、以及触发消息与引用消息身份及撤回状态有效。任一项失配立即中止且不提交 `POST /sends`；
@@ -336,7 +336,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 2. **扫描版/加密/大 PDF 降级放行**（[adapter.py](../adapter.py#L345-L351)、[adapter.py](../adapter.py#L946-L971)、[native_client.py](../native_client.py#L403-L438)）：开启 `enable_attachments=True` 时，引用 PDF 若在文本提取阶段失败（`empty_pdf_text`、`encrypted_pdf` 或超过文本提取阈值但未超 `attachment_max_mb`），应降级为可交付的普通事件并附提示（如 `[PDF 文件] xxx.pdf（暂无法提取文字，可按原件保存）`），确保仍可保存原件。
 3. **上传占位与群直发索引**（[adapter.py](../adapter.py#L1298-L1341)、[adapter.py](../adapter.py#L1388-L1395)）：确认 `state.accept` 已记录群直发文件 ID 供 `find_quoted_message` 解析；遇 `appMessageType in (74, 131)` 时提示等待上传完成。
 4. **通用流式文件收发**（[native_client.py](../native_client.py#L2250-L2398)、[native_client.py](../native_client.py#L2885-L2897)、[native_client.py](../native_client.py#L2979-L3123)）：从 `fetch_pdf` 抽出通用流式 `fetch_file(message_id, dest_path, *, max_bytes, guard=None)`；将 `send_favorite_attachment` 泛化为 `send_file`，发送前查 `capabilities` 校核 `file` 能力与大小上限，支持从本地 `blob` 流式上传 multipart。
-5. **文件名、高危后缀与有界预览校验**：编辑展示文件名时**仅允许修改主体（stem），扩展名保持只读**；后端保存与发送前均核对最终文件名与原件 `ext` 一致、长度 ≤120 字符、已剥离控制字符与路径分隔符，且不在高危可执行/脚本黑名单内（`.exe`、`.msi`、`.bat`、`.cmd`、`.com`、`.scr`、`.pif`、`.ps1`、`.vbs`、`.vbe`、`.js`、`.jse`、`.wsf`、`.sh`、`.dll`、`.apk`、`.dmg`、`.pkg`、`.app`、`.lnk`、`.hta`、`.reg`）；绝不执行任何附件，内容预览严格限定在第 4.6 节的安全有界提取范围内（`pypdf` + 标准库 `zipfile`/XML，带防 ZIP 炸弹字节上限且禁用 XML 外部实体）。
+5. **文件名、高危后缀与有界预览校验**：编辑展示文件名时**仅允许修改主体（stem），扩展名保持只读**；后端保存与发送前均核对最终文件名与原件 `ext` 一致、长度 ≤120 字符、已剥离控制字符与路径分隔符，且不在高危可执行/脚本黑名单内（`.exe`、`.msi`、`.bat`、`.cmd`、`.com`、`.scr`、`.pif`、`.ps1`、`.vbs`、`.vbe`、`.js`、`.jse`、`.wsf`、`.sh`、`.dll`、`.apk`、`.dmg`、`.pkg`、`.app`、`.lnk`、`.hta`、`.reg`、`.py`、`.jar`、`.cpl`、`.chm`）；绝不执行任何附件，内容预览严格限定在第 4.6 节的安全有界提取范围内（`pypdf` + 标准库 `zipfile`/XML，带防 ZIP 炸弹字节上限且禁用 XML 外部实体）。
 
 ## 7. 面板「附件管理」页签设计
 
@@ -349,7 +349,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 | 方法与路径 | 前端桥接 | 职责 |
 | --- | --- | --- |
 | `POST /{PLUGIN_ID}/connection/attachments` | `bridge.apiPost("connection/attachments", body)` | JSON 动作：`overview`、`list`、`detail`、`dir_create`、`dir_update`、`dir_delete`、`commit_upload`、`update`、`replace_file`、`delete`、`ai_draft`、`targets`、`gc_check`（目录可见范围与指定会话清单在 `dir_create` / `dir_update` 中统一维护，无单文件 `set_grants` 接口） |
-| `POST /{PLUGIN_ID}/connection/attachments/upload` | `bridge.upload("connection/attachments/upload?bot_id=...&auto_describe=0", file)` | 通过 `request.files()` + `PluginUploadFile.save(..., max_bytes=...)` 流式写入 `tmp/`，校验后缀/大小/剩余配额（含暂存预留）/SHA-256；默认 `auto_describe=0` 仅运行 Stage 1 本地规则提取（`1` 时且目标目录非 `admin_only` 才执行 Stage 2 默认模型补全），返回短期 `upload_id`、原件摘要与预填元数据草稿，供 `commit_upload` 或 `replace_file` 原子提交复核 |
+| `POST /{PLUGIN_ID}/connection/attachments/upload` | `bridge.upload("connection/attachments/upload?bot_id=...", file)` | 通过 `request.files()` + `PluginUploadFile.save(..., max_bytes=...)` 流式写入 `tmp/`，校验后缀/大小/剩余配额（含暂存预留）/SHA-256；仅运行 Stage 1 本地规则提取，确定目录后由 `ai_draft` 核验目录及自动识别配置，私有目录仅限手动生成，返回短期 `upload_id`、原件摘要与预填元数据草稿，供 `commit_upload` 或 `replace_file` 原子提交复核 |
 | `GET /{PLUGIN_ID}/connection/attachments/download` | `bridge.download("connection/attachments/download", {bot_id, attachment_id}, filename)` | 校验管理员与归属后使用 `file_response` 流式返回，响应头强制 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff` |
 
 ### 7.2 界面布局与交互
@@ -362,10 +362,12 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 
 ## 8. 配置项定义（`config.py`）
 
+机器人表单仅展示 `enable_attachments` 和 `attachment_auto_describe`。其余五项不写入新机器人模板，未指定时采用下表默认值，已有显式设置继续校验并生效。
+
 | 配置键 | 类型与默认 | 范围与说明 |
 | --- | --- | --- |
 | `enable_attachments` | `bool`，`False` | 启用附件库保存、检索与发送工具 |
-| `attachments_dir` | `string`，`"/AstrBot/data/wechat-native-attachments"` | 附件卷挂载目录；仅**首次初始化**且未自定义、默认路径不可用时回退至 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"` 并绑定 `library_id`；已有库不可用或标识不匹配时暂停附件操作并告警 |
+| `attachments_dir` | `string`，`""` | 留空优先使用 `/AstrBot/data/wechat-native-attachments`；仅**首次初始化**且未自定义、默认路径不可用时回退至 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"` 并绑定 `library_id`；已有库不可用或标识不匹配时暂停附件操作并告警 |
 | `attachment_max_mb` | `int`，`25` | 单文件上限（MiB），有效范围 `1–100`；运行时取其与 Native `capabilities` 上限的最小值 |
 | `attachment_quota_mb` | `int`，`1024` | 单机器人实例去重总配额（MiB），有效范围 `50–102400` |
 | `attachment_group_cooldown_seconds` | `int`，`300` | 群聊同附件默认冷却秒数，有效范围 `0–86400` |

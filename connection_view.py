@@ -6,6 +6,7 @@ from datetime import datetime
 from astrbot.api.star import StarTools
 from astrbot.api.web import json_response, request
 
+from . import attachment_panel
 from .config import PLUGIN_ID, NativeConfig
 from .connection_probe import probe_connection, saved_robots
 from .group_panel import GroupPanel
@@ -41,6 +42,15 @@ class ConnectionView:
         self._name_cache = ThreadNameCache()
         self.profiles = ProfilePanel(login_sessions.kv) if login_sessions else None
         self.group_panel = GroupPanel(login_sessions.kv) if login_sessions else None
+
+    async def attachments(self):
+        return await attachment_panel.endpoint(self, "json")
+
+    async def attachment_upload(self):
+        return await attachment_panel.endpoint(self, "upload")
+
+    async def attachment_download(self):
+        return await attachment_panel.endpoint(self, "download")
 
     async def groups(self):
         try:

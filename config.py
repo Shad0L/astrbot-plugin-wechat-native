@@ -4,32 +4,77 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-PLUGIN_ID = "astrbot_plugin_wechat_native"
-ADAPTER_ID = "wechat_native"
+# AstrBot 插件标识，用于定位插件数据目录和注册面板路由。
+PLUGIN_ID: str = "astrbot_plugin_wechat_native"
+# AstrBot 平台适配器类型标识，对应机器人配置中的 type。
+ADAPTER_ID: str = "wechat_native"
 
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
-DEFAULT_VIDEO_MAX_MB = 25
-VIDEO_TRANSFER_TIMEOUT = 60
-VIDEO_SEND_TIMEOUT = 360
-STICKER_MAX_EDGE = 1024
-MAX_VOICE_BYTES = 25 * 1024 * 1024 - 17
-MAX_VOICE_SECONDS = 300
-VOICE_SEND_TIMEOUT = 25 * 60
-MAX_PDF_BYTES = 20 * 1024 * 1024
-MAX_PDF_PAGES = 50
-MAX_PDF_TEXT_CHARS = 32000
-MEDIA_DOWNLOAD_TIMEOUT = 60
-MAX_CONCURRENT_MEDIA_TASKS = 3
-DEFAULT_IMAGE_PROMPT = "请描述这张图片的内容。"
-DEFAULT_PDF_PROMPT = "请阅读并总结这份 PDF 文件的主要内容。"
-RECENT_GROUP_IMAGE_SECONDS = 120
-MAX_RECENT_GROUP_IMAGES = 256
-RECENT_GROUP_PDF_SECONDS = 120
-MAX_RECENT_GROUP_PDFS = 256
-RECENT_GROUP_VOICE_SECONDS = 120
-MAX_RECENT_GROUP_VOICES = 256
+# 单张图片的大小上限（字节）。
+MAX_IMAGE_BYTES: int = 10 * 1024 * 1024
+# 单个视频的默认大小上限（MiB），可通过 video_max_mb 调整。
+DEFAULT_VIDEO_MAX_MB: int = 25
+# 远程视频下载以及视频、附件上传的单次超时（秒）。
+VIDEO_TRANSFER_TIMEOUT: int = 60
+# 等待 Native 视频发送结果的超时（秒）。
+VIDEO_SEND_TIMEOUT: int = 360
+# Native 制作表情时允许的最长边（像素）。
+STICKER_MAX_EDGE: int = 1024
 
-DEFAULT_CONFIG = {
+# 单条语音的大小上限（字节），保留 17 字节余量。
+MAX_VOICE_BYTES: int = 25 * 1024 * 1024 - 17
+# 发送 WAV 语音时允许的最长时长（秒）。
+MAX_VOICE_SECONDS: int = 300
+# 等待 Native 语音发送结果的超时（秒）。
+VOICE_SEND_TIMEOUT: int = 25 * 60
+
+# 可提取正文的 PDF 文件大小上限（字节），独立于附件库的原件上限。
+MAX_PDF_BYTES: int = 20 * 1024 * 1024
+# 从 PDF 首页开始提取正文时最多读取的页数。
+MAX_PDF_PAGES: int = 50
+# PDF 正文提取结果的字符数上限。
+MAX_PDF_TEXT_CHARS: int = 32000
+# 获取 Native 媒体内容的默认超时（秒）。
+MEDIA_DOWNLOAD_TIMEOUT: int = 60
+# 每个机器人同时处理的媒体任务数上限。
+MAX_CONCURRENT_MEDIA_TASKS: int = 3
+
+# 图片消息未附提问时使用的默认提示词。
+DEFAULT_IMAGE_PROMPT: str = "请描述这张图片的内容。"
+# PDF 消息未附提问时使用的默认提示词。
+DEFAULT_PDF_PROMPT: str = "请阅读并总结这份 PDF 文件的主要内容。"
+
+# 群内同一发送者可请求读取最近图片的时间窗口（秒）。
+RECENT_GROUP_IMAGE_SECONDS: int = 120
+# 每个机器人缓存的最近群图片记录数上限，按群和发送者区分。
+MAX_RECENT_GROUP_IMAGES: int = 256
+# 群内同一发送者可请求读取最近 PDF 的时间窗口（秒）。
+RECENT_GROUP_PDF_SECONDS: int = 120
+# 每个机器人缓存的最近群 PDF 记录数上限，按群和发送者区分。
+MAX_RECENT_GROUP_PDFS: int = 256
+# 群内同一发送者可请求读取最近语音的时间窗口（秒）。
+RECENT_GROUP_VOICE_SECONDS: int = 120
+# 每个机器人缓存的最近群语音记录数上限，按群和发送者区分。
+MAX_RECENT_GROUP_VOICES: int = 256
+
+# 附件库总开关，控制聊天工具和面板操作。
+DEFAULT_ENABLE_ATTACHMENTS: bool = False
+# 是否自动将非私有附件的文件名和内容片段交给默认模型生成描述。
+DEFAULT_ATTACHMENT_AUTO_DESCRIBE: bool = False
+# 留空时首次绑定优先使用下方挂载目录，否则使用指定的绝对路径。
+DEFAULT_ATTACHMENTS_DIR: str = ""
+# 首次绑定时自动检测的 Docker 挂载目录，不可用时回退到插件数据目录。
+DEFAULT_ATTACHMENT_ROOT: Path = Path("/AstrBot/data/wechat-native-attachments")
+# 单文件上限（MiB，1–100），聊天收发还受 Native 上限约束。
+DEFAULT_ATTACHMENT_MAX_MB: int = 25
+# 每个机器人总配额（MiB，50–102400），含去重原件和暂存预留。
+DEFAULT_ATTACHMENT_QUOTA_MB: int = 1024
+# 同群同附件发送冷却时间（秒，0–86400），0 表示不限制。
+DEFAULT_ATTACHMENT_GROUP_COOLDOWN_SECONDS: int = 300
+# explicit 仅在用户明确索取时发送，proactive 允许主动附送。
+DEFAULT_ATTACHMENT_SEND_MODE: str = "explicit"
+
+# 新建机器人时 AstrBot 使用的配置模板，仅列出需要在表单展示的参数。
+DEFAULT_CONFIG: dict[str, object] = {
     "id": "wechat_native",
     "type": ADAPTER_ID,
     "enable": False,
@@ -38,6 +83,8 @@ DEFAULT_CONFIG = {
     "token": "",
     "token_file": "/run/secrets/wechat-api-token",
     "enable_private_reply": True,
+    "enable_attachments": DEFAULT_ENABLE_ATTACHMENTS,
+    "attachment_auto_describe": DEFAULT_ATTACHMENT_AUTO_DESCRIBE,
     "enable_media": True,
     "receive_albums": True,
     "send_albums": True,
@@ -67,7 +114,8 @@ DEFAULT_CONFIG = {
     "summary_window_minutes": 60,
 }
 
-CONFIG_METADATA = {
+# 机器人配置表单的字段类型、说明、选项和提示。
+CONFIG_METADATA: dict[str, dict[str, object]] = {
     "enable_music_cards": {
         "type": "bool",
         "description": "启用微信音乐卡片发送",
@@ -176,6 +224,19 @@ CONFIG_METADATA = {
         "hint": (
             "Native 4.8+ 支持批量发送同一条消息中连续的图片和视频。"
             "版本过旧或无法识别时逐项发送。"
+        ),
+    },
+    "enable_attachments": {
+        "type": "bool",
+        "description": "启用微信附件库",
+        "hint": "在面板管理文件和授权。默认仅在用户索取时发送。",
+    },
+    "attachment_auto_describe": {
+        "type": "bool",
+        "description": "自动生成附件标题和用途",
+        "hint": (
+            "启用附件库后生效。会将文件名和部分内容发送给 AstrBot 默认对话模型。"
+            "仅管理员可见的目录（含待整理）跳过自动识别。"
         ),
     },
     "enable_media": {
@@ -304,6 +365,13 @@ class NativeConfig:
     token: str = field(repr=False)
     token_file: str = field(repr=False)
     enable_private_reply: bool = True
+    enable_attachments: bool = DEFAULT_ENABLE_ATTACHMENTS
+    attachments_dir: str = DEFAULT_ATTACHMENTS_DIR
+    attachment_max_mb: int = DEFAULT_ATTACHMENT_MAX_MB
+    attachment_quota_mb: int = DEFAULT_ATTACHMENT_QUOTA_MB
+    attachment_group_cooldown_seconds: int = DEFAULT_ATTACHMENT_GROUP_COOLDOWN_SECONDS
+    attachment_send_mode: str = DEFAULT_ATTACHMENT_SEND_MODE
+    attachment_auto_describe: bool = DEFAULT_ATTACHMENT_AUTO_DESCRIBE
     enable_media: bool = True
     receive_albums: bool = True
     send_albums: bool = True
@@ -369,6 +437,8 @@ class NativeConfig:
             raise ValueError("video_max_mb 必须是正整数")
         for key in (
             "enable_private_reply",
+            "enable_attachments",
+            "attachment_auto_describe",
             "enable_media",
             "receive_albums",
             "send_albums",
@@ -394,6 +464,22 @@ class NativeConfig:
             value = data.get(key, default)
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ValueError(f"{key} 必须是 1–{maximum} 的整数")
+        if data.get("attachment_send_mode", cls.attachment_send_mode) not in (
+            "explicit",
+            "proactive",
+        ):
+            raise ValueError("attachment_send_mode 无效")
+        path = data.get("attachments_dir", cls.attachments_dir)
+        if not isinstance(path, str) or (path and not Path(path).is_absolute()):
+            raise ValueError("attachments_dir 必须为绝对路径")
+        for key, low, high in (
+            ("attachment_max_mb", 1, 100),
+            ("attachment_quota_mb", 50, 102400),
+            ("attachment_group_cooldown_seconds", 0, 86400),
+        ):
+            v = data.get(key, getattr(cls, key))
+            if type(v) is not int or not low <= v <= high:
+                raise ValueError(f"{key} 超出允许范围")
         lists = {}
         for key in (
             "allowed_users",
@@ -415,6 +501,17 @@ class NativeConfig:
             enable_private_reply=data.get("enable_private_reply", True),
             receive_albums=data.get("receive_albums", True),
             send_albums=data.get("send_albums", True),
+            enable_attachments=data.get("enable_attachments", cls.enable_attachments),
+            attachments_dir=data.get("attachments_dir", cls.attachments_dir),
+            attachment_max_mb=data.get("attachment_max_mb", cls.attachment_max_mb),
+            attachment_quota_mb=data.get("attachment_quota_mb", cls.attachment_quota_mb),
+            attachment_group_cooldown_seconds=data.get(
+                "attachment_group_cooldown_seconds", cls.attachment_group_cooldown_seconds
+            ),
+            attachment_send_mode=data.get("attachment_send_mode", cls.attachment_send_mode),
+            attachment_auto_describe=data.get(
+                "attachment_auto_describe", cls.attachment_auto_describe
+            ),
             enable_media=data.get("enable_media", True),
             image_quality_original=data.get("image_quality_original", False),
             video_max_mb=video_max_mb,

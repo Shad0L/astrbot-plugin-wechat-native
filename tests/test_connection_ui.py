@@ -1155,3 +1155,153 @@ def test_group_management(page):
     expect(page.get_by_role("switch", name="置顶聊天")).to_be_visible()
     page.locator("#overview-tab").click()
     expect(page.locator("#groups-view")).to_be_hidden()
+
+
+def test_attachment_editor(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.evaluate("""() => {
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if (v.action==='overview') return {ok:true,stats:{used:0,quota:1048576,max:1024,logical:0},
+          directories:[{id:'inbox',name:'待整理',visibility:'admin_only',targets:[]},
+            {id:'pub',name:'销售',visibility:'selected',targets:['saved@chatroom']}],
+          items:[{id:'att_00000001',dir_id:'inbox',title:'报告',filename:'doc.txt',ext:'txt',
+             status:'disabled',aliases:['旧称'],file_revision:1,source_kind:'chat',byte_size:8}]};
+        if(v.action==='targets')return {ok:false,reason:'请检查连接或手动填写会话 ID。'};
+        window.edited=v; return {ok:true};
+      }
+      window.AstrBotPluginView.download=async ()=>{throw new Error("409");};
+    }""")
+    page.click("#attachments-tab", timeout=2000)
+    root = page.locator("#attachments-view")
+    root.locator('[data-folder="pub"]').click()
+    root.get_by_role("button", name="编辑目录权限").click()
+    dlg = root.locator("dialog")
+    dlg.get_by_role("button", name="查找好友").click()
+    expect(dlg.locator(".af-note")).to_contain_text("手动填写")
+    ids = dlg.locator('[name="targets"]')
+    expect(ids).to_have_value("saved@chatroom")
+    expect(ids).to_be_editable()
+    dlg.get_by_role("button", name="关闭").click()
+    root.locator('[data-folder=""]').click()
+    root.locator('[name="search"]').fill("报告")
+    root.locator('[name="filter"]').select_option("disabled")
+    root.locator(".af-list button").click()
+    root.get_by_role("button", name="返回列表").click()
+    expect(root.locator('[name="search"]')).to_have_value("报告")
+    expect(root.locator('[name="filter"]')).to_have_value("disabled")
+    root.locator(".af-list button").click()
+    root.get_by_role("button", name="下载").click()
+    expect(root.locator(".af-note")).to_contain_text("无法下载原件")
+    root.locator("summary").click()
+    expect(root.locator("details")).to_contain_text("来源方式")
+    root.locator('[name="stem"]').fill("新版.exe")
+    aliases = root.locator('[name="aliases"]')
+    for invalid in ["a" * 31, ",".join(map(str, range(9)))]:
+        aliases.fill(invalid)
+        root.get_by_role("button", name="保存修改").click()
+        expect(root.locator(".af-note")).to_contain_text("最多 8 个")
+        assert page.evaluate("!window.edited")
+    aliases.fill("")
+    page.locator('#attachments-view [name="status"]').check()
+    page.locator('#attachments-view [name="dir_id"]').select_option("pub")
+    assert page.evaluate("!window.edited")
+    page.get_by_role("button", name="保存修改").click()
+    page.get_by_role("button", name="确认保存").click()
+    page.wait_for_function("window.edited?.status==='active' && window.edited.dir_id==='pub'")
+    assert page.evaluate("window.edited.filename==='新版.exe.txt' && !window.edited.aliases.length")
+
+
+def test_attachment_upload_and_late_response(page):
+    open_view(page, [{"id": "native-1"}, {"id": "native-2"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.set_default_timeout(2500)
+    page.evaluate("""() => {
+      const data={ok:true,stats:{used:0,quota:1048576,max:1024,logical:0},
+         directories:[{id:'inbox',name:'待整理',visibility:'admin_only',targets:[]}],items:[]};
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==='overview')return data;
+        if(v.action==='commit_upload')window.committed=v;
+        if(v.action==='discard')window.discarded=v;
+        return {ok:true};
+      };
+      window.AstrBotPluginView.upload=async (_,file)=>{
+        const upload={ok:true,filename:file.name,upload_id:'01',draft:{title:'初稿'}};
+        if(file.name==='late.txt')return new Promise(r=>window.releaseLate=()=>r(upload));
+        return upload;
+      }
+    }""")
+    page.click("#attachments-tab")
+    for name in ["first.txt", "late.txt"]:
+        page.get_by_role("button", name="上传文件").click()
+        page.locator("#attachments-view input[type=file]").set_input_files(
+            dict(name=name, mimeType="text/plain", buffer=b"data")
+        )
+        if name == "first.txt":
+            page.get_by_role("button", name="入库").click()
+            page.wait_for_function(
+                "window.committed?.title==='初稿' && window.committed.dir_id==='inbox'"
+            )
+    page.wait_for_function("!!window.releaseLate")
+    page.evaluate("""() => {
+      const select=document.getElementById('robot-select');
+      select.value='native-2';select.dispatchEvent(new Event('change'));window.releaseLate();
+    }""")
+    expect(page.locator("#attachments-view dialog")).to_have_count(0)
+    expect(page.locator("#attachments-view")).not_to_contain_text("late.txt")
+    page.wait_for_function(
+        "window.discarded?.bot_id==='native-1' && window.discarded.upload_id==='01'"
+    )
+
+
+def test_attachment_selection_checks(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.set_default_timeout(2500)
+    page.evaluate("""() => {
+      window.uploads=0;
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==='overview')return {ok:true,auto:false,blocked_extensions:['py'],
+          stats:{used:3,reserved:2,quota:10,max:8,logical:3,missing:1,orphans:0},
+          directories:[{id:'pub',name:'销售',visibility:'public',targets:[]}],
+          items:[{id:'a',title:'报价',dir_id:'pub',ext:'txt',filename:'doc.txt',
+                  aliases:[],status:'active',byte_size:3}]};
+        if(v.action==='ai_draft')return {ok:true,draft:{title:'模型草稿'}};
+        return {ok:true};
+      };
+      window.AstrBotPluginView.upload=async (_,f)=>({ok:true,filename:f.name,
+        upload_id:String(++window.uploads),draft:{title:'test'}});
+    }""")
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    expect(root.locator(".af-note")).to_contain_text("缺失")
+    expect(root.get_by_text("清理过期残片")).to_have_count(0)
+    root.locator('[data-folder="pub"]').click()
+    dlg = root.locator("dialog")
+    file = dlg.locator("input[type=file]")
+    for replace in (False, True):
+        if replace:
+            root.locator(".af-list button").filter(has_text="报价").click()
+        root.get_by_role("button", name="替换新版" if replace else "上传文件").click()
+        auto = dlg.locator('[name="auto"]')
+        expect(auto).not_to_be_checked()
+        if not replace:
+            auto.check()
+        submit = dlg.get_by_role("button", name="确认替换" if replace else "入库")
+        for name, size in [("x.PY", 1), ("x.txt", 6), ("large.txt", 9)]:
+            file.set_input_files(dict(name="ok.txt", mimeType="text/plain", buffer=b"12345"))
+            expect(submit).to_be_visible()
+            expect(dlg.locator('[name="version_note"]')).to_have_attribute("maxlength", "60")
+            if not replace and auto.is_checked():
+                expect(dlg.locator('[name="title"]')).to_have_value("模型草稿")
+                auto.uncheck()
+                expect(dlg.locator("p")).to_contain_text("无法撤回")
+            before = page.evaluate("window.uploads")
+            file.set_input_files(dict(name=name, mimeType="text/plain", buffer=b"x" * size))
+            expect(dlg.locator(".af-note")).not_to_be_empty()
+            expect(submit).to_have_count(0)
+            assert page.evaluate("window.uploads") == before
+        dlg.get_by_role("button", name="关闭").click()

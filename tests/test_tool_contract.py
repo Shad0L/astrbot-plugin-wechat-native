@@ -7,6 +7,27 @@ from test_adapter import message
 from test_history_tools import tool_event
 
 TOOLS = {
+    "wechat_search_attachments": {"limit", "offset", "dir_id", "query"},
+    "wechat_send_attachment": {"attachment_id", "expected_revision"},
+    "wechat_save_attachment": {
+        "summary",
+        "dir_id",
+        "title",
+        "version_note",
+        "aliases",
+        "when_to_send",
+    },
+    "wechat_update_attachment": {
+        "summary",
+        "title",
+        "dir_id",
+        "version_note",
+        "attachment_id",
+        "replace_file",
+        "aliases",
+        "when_to_send",
+    },
+    "wechat_delete_attachment": {"attachment_id"},
     "wechat_search_messages": {"query", "limit", "cursor"},
     "wechat_get_recent_messages": {"limit", "cursor"},
     "wechat_read_article": {"message_id"},
@@ -60,7 +81,11 @@ def test_real_astrbot_registry_exposes_scoped_tools():
         assert set(signature.parameters) - {"self", "event"} == params
         if "limit" in params:
             assert signature.parameters["limit"].default == (
-                12 if name == "wechat_find_stickers" else 20
+                12
+                if name == "wechat_find_stickers"
+                else 0
+                if name == "wechat_search_attachments"
+                else 20
             )
         if "cursor" in params:
             assert signature.parameters["cursor"].default == ""

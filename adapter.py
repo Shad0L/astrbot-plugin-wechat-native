@@ -197,6 +197,7 @@ class WeChatNativeAdapter(Platform):
         self._recent_group_voices = OrderedDict()
         self._red_packet_replies: dict[str, RedPacketReplies] = {}
         self._events = weakref.WeakValueDictionary()
+        self.attachment_candidates = {}
         self._send_lock = asyncio.Lock()
         self.loop_guard = LoopGuard(self.state, cfg.account_id)
         self.history = HistoryTools(self)
@@ -687,7 +688,19 @@ class WeChatNativeAdapter(Platform):
             if media_kind == "voice":
                 payload = await self.client.fetch_voice(original_id, guard=guard)
             elif pdf:
-                payload = await self.client.fetch_pdf(original_id, guard=guard)
+                try:
+                    payload = await self.client.fetch_pdf(original_id, guard=guard)
+                except MediaError as error:
+                    if (
+                        recent
+                        or not self.native_config.enable_attachments
+                        or error.reason != "too_large"
+                        or not error.byte_size
+                        or error.byte_size > self.native_config.attachment_max_mb * 1024**2
+                    ):
+                        raise
+                    # Still recheck the original and trigger below, even without PDF bytes.
+                    payload = None, quote.get("embeddedText")
             else:
                 payload = await self.client.fetch_image(original_id, guard=guard)
             guard()
@@ -948,6 +961,8 @@ class WeChatNativeAdapter(Platform):
                                 pdf_data, pdf_name = await self._fetch_quote_original(
                                     raw, wrapped, guard, "pdf"
                                 )
+                                if pdf_data is None:
+                                    raise MediaError("empty_pdf_text", media_kind="pdf")
                             else:
                                 pdf_data, pdf_name = await self.client.fetch_pdf(
                                     message_id, guard=guard
@@ -977,7 +992,21 @@ class WeChatNativeAdapter(Platform):
                 except MediaError as error:
                     if forwarded and error.reason == "not_pdf":
                         raise MediaError("unsupported_format", media_kind="pdf") from None
-                    if not is_link_card or error.reason == "recalled":
+                    if (
+                        is_pdf
+                        and is_quote
+                        and not forwarded
+                        and self.native_config.enable_attachments
+                        and error.reason in {"empty_pdf_text", "encrypted_pdf"}
+                        and len(pdf_data or b"") <= self.native_config.attachment_max_mb * 1024**2
+                    ):
+                        pdf_text = ""
+                        name = pdf_name or raw["quote"].get("embeddedText") or "未命名.pdf"
+                        name = "".join(
+                            c if c.isprintable() and c not in "/\\" else "_" for c in name[:120]
+                        )
+                        pdf_name = f"{name}（暂无法提取文字，可按原件保存）"
+                    elif not is_link_card or error.reason == "recalled":
                         raise
                 guard()
                 payload_size = (
@@ -1612,6 +1641,7 @@ class WeChatNativeAdapter(Platform):
         red_packet: bool = False,
         sticker=None,
         sticker_key=None,
+        library_file=None,
         favorite_attachment: tuple[str, str, bytes] | None = None,
     ) -> bool:
         if self.stopped:
@@ -1629,6 +1659,8 @@ class WeChatNativeAdapter(Platform):
                     parts, mentions, reply_id = serialize_chain(
                         chain, group=thread.endswith("@chatroom")
                     )
+                    if library_file:
+                        parts.append(library_file)
                     if favorite_attachment is not None:
                         parts.append(FavoriteNoteAttachment(*favorite_attachment))
                 if not parts:
@@ -1819,6 +1851,20 @@ class WeChatNativeAdapter(Platform):
                             or latest.get("serverId") != source.get("serverId")
                         ):
                             raise ValueError("reply_source_identity_mismatch")
+                        if library_file and (
+                            latest.get("deleted")
+                            or any(
+                                latest.get(k) != source.get(k)
+                                for k in (
+                                    "senderId",
+                                    "direction",
+                                    "type",
+                                    "appMessageType",
+                                    "quote",
+                                )
+                            )
+                        ):
+                            raise ValueError("附件请求来源已变化，未提交发送")
                         if latest.get("recall") is not None:
                             self.state.recall(thread, source.get("serverId"), message_id)
                             if event:
@@ -1866,7 +1912,7 @@ class WeChatNativeAdapter(Platform):
                         return bool(index)
                     # Resolve each media part with bounded memory before recording an intent.
                     # No later component is attempted after a failure or unknown outcome.
-                    if not isinstance(part, str) and sticker is None:
+                    if not isinstance(part, str) and sticker is None and not library_file:
                         if isinstance(part, Music):
                             card = music_cards[index]
                         elif isinstance(part, FavoriteNoteAttachment):
@@ -1877,7 +1923,10 @@ class WeChatNativeAdapter(Platform):
                             data, content_type = await load_outgoing_voice(part)
                         else:
                             data, content_type = await load_outgoing_image(part)
-                    key = sticker_key if sticker is not None else "astrbot-" + uuid.uuid4().hex
+                    if library_file:
+                        key = library_file[3]
+                    else:
+                        key = sticker_key if sticker is not None else "astrbot-" + uuid.uuid4().hex
                     if sticker is not None and (not key or self.state.send_record(key)):
                         raise ValueError(
                             "Sticker intent already submitted; inspect its original receipt"
@@ -1893,7 +1942,8 @@ class WeChatNativeAdapter(Platform):
                         "WeChat Native 开始发送回复：message=%s receipt_key=%s", message_id, key
                     )
                     try:
-                        if album or index or not isinstance(part, str):
+                        # send_file checks its source before upload and again before submission.
+                        if not library_file and (album or index or not isinstance(part, str)):
                             await check_current_source()
                         if self.loop_guard.blocked(thread):
                             raise ValueError("自动回复已静默停止")
@@ -1950,6 +2000,25 @@ class WeChatNativeAdapter(Platform):
                             )
                         elif isinstance(part, Music):
                             receipt = await self.client.send_music_card(thread, card, key)
+                        elif library_file:
+                            path, item, check_file, _ = library_file
+
+                            async def before_file():
+                                try:
+                                    await check_current_source()
+                                    check_file()
+                                except Exception as error:
+                                    # The file has not been submitted to /sends yet.
+                                    raise ValueError("附件发送复核未通过") from error
+
+                            receipt = await self.client.send_file(
+                                thread,
+                                path,
+                                item,
+                                key,
+                                record_job=lambda job_id: self.state.record_send_id(key, job_id),
+                                before_send=before_file,
+                            )
                         elif isinstance(part, FavoriteNoteAttachment):
                             receipt = await self.client.send_favorite_attachment(
                                 thread,
@@ -1989,10 +2058,10 @@ class WeChatNativeAdapter(Platform):
                             state = "failed"
                         send_id = error.send_id if isinstance(error, SendError) else None
                         self.state.finish_send(key, state, send_id)
-                        # A confirmed sticker rejection permits a separate failure notice.
-                        # Its retained sticker intent still forbids another sticker POST.
+                        # Keep the turn open for a text explanation after a known rejection.
+                        # The retained intent still prevents a second file or sticker submission.
                         if message_id and not (
-                            sticker is not None
+                            (sticker is not None or library_file is not None)
                             and state == "failed"
                             and self.state.message_status(message_id) == "queued"
                         ):

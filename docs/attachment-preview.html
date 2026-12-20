@@ -1747,6 +1747,7 @@
         if (!att) { state.draftAttId = ""; state.draft = null; return null; }
         state.draftAttId = att.id;
         state.draft = {
+          status: att.status,
           dirId: att.dirId,
           title: att.title,
           versionNote: att.versionNote,
@@ -1767,6 +1768,7 @@
         const d = state.draft;
         const origStem = splitFilenameStem(att.filename, att.ext);
         return (
+          d.status !== att.status ||
           d.dirId !== att.dirId ||
           d.title !== att.title ||
           d.versionNote !== att.versionNote ||
@@ -2132,8 +2134,8 @@
             </div>
             <div class="insp-quick">
               <label class="switch-wrap">
-                <button type="button" role="switch" id="sw-status" class="switch" aria-checked="${att.status === "active"}" aria-label="启用状态"></button>
-                <span>${att.status === "active" ? "已启用" : "已停用"}</span>
+                <button type="button" role="switch" id="sw-status" class="switch" aria-checked="${draft.status === "active"}" aria-label="启用状态"></button>
+                <span>${draft.status === "active" ? "已启用" : "已停用"}</span>
               </label>
               <div class="insp-quick-btns">
                 <button type="button" class="btn btn-sm" id="btn-replace">${svg("refresh", 13)}替换新版</button>
@@ -2248,10 +2250,8 @@
         $("btn-back-list").onclick = () => { state.mobileDetail = false; renderWorkspaceClass(); };
         $("btn-copy-id").onclick = () => copyText(att.id);
         $("sw-status").onclick = () => {
-          att.status = att.status === "active" ? "disabled" : "active";
-          att.updatedAt = Date.now();
-          showToast(att.status === "active" ? `已启用「${att.title}」` : `已停用「${att.title}」，聊天将不可检索与发送`);
-          renderAll();
+          draft.status = draft.status === "active" ? "disabled" : "active";
+          renderInspector();
         };
         $("btn-replace").onclick = () => openReplaceModal(att);
         $("btn-dl").onclick = () => showToast(`已模拟流式下载 ${att.filename}（no-store / nosniff）`);
@@ -2346,6 +2346,7 @@
           const stem = sanitizeStem(draft.filenameStem, att.ext);
           const nextDir = getDir(draft.dirId) || curDir;
           att.dirId = nextDir.id;
+          att.status = draft.status;
           att.title = title.slice(0, 80);
           att.versionNote = draft.versionNote.trim().slice(0, 60);
           att.filename = `${stem}.${att.ext || "bin"}`;
@@ -3106,10 +3107,18 @@
             const hitDirs = new Set(payload.items.map((x) => x.dir));
             payload.directories = payload.directories.filter((d) => hitDirs.has(d.name));
           }
-          while (payload.items.length > 0 && utf8Bytes(JSON.stringify(payload)) > TOOL_RESULT_MAX_BYTES) {
+          while (payload.directories.length && utf8Bytes(JSON.stringify(payload)) > TOOL_RESULT_MAX_BYTES - 32) {
+            payload.directories.pop();
+            payload.truncated = true;
+          }
+          while (payload.items.length > 0 && utf8Bytes(JSON.stringify(payload)) > TOOL_RESULT_MAX_BYTES - 32) {
             payload.items.pop();
             payload.truncated = true;
           }
+          if (scored.length > payload.items.length) payload.next_offset = payload.items.length;
+          $("sim-meta").lastElementChild.textContent = $("sim-meta").lastElementChild.textContent.replace(
+            "本次可返回：" + hits.length, "本次可返回：" + payload.items.length);
+          hits.length = payload.items.length;
           const jsonText = JSON.stringify(payload, null, 2);
           const actualBytes = utf8Bytes(JSON.stringify(payload));
           $("sim-json-label").textContent = `返回给大模型的 JSON（${actualBytes} / ${TOOL_RESULT_MAX_BYTES} B，不含宿主机路径与 SHA-256）`;

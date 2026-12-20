@@ -62,6 +62,17 @@ AstrBot 的模型开关、全局白名单和插件权限仍需正确配置。
 如需私聊也默认引用原消息，可在 AstrBot 配置文件中开启 `platform_settings.reply_with_quote`；
 引用范围与限制见[消息引用回复](features.md#消息引用回复)。
 
+## 微信附件库
+
+机器人表单提供两个开关，默认均关闭。
+
+- **启用微信附件库**（`enable_attachments`）。开启后在面板「附件管理」中维护文件和授权。[查看使用示例](features.md#微信附件库)
+- **自动生成附件标题和用途**（`attachment_auto_describe`）。启用附件库后生效。开启后会将非私有附件的文件名和部分内容发送给 AstrBot 默认对话模型。「待整理」等仅管理员可见的目录跳过自动识别。
+
+默认单文件上限 25 MiB，每个机器人共用 1 GiB 空间。同一群内重复发送同一附件需间隔 5 分钟。默认由模型判断用户是否明确索取，自动生成描述关闭。
+
+首次使用时优先选择[独立附件卷](deployment.md)，不可用时使用插件数据目录。已有自定义设置仍按原值读取，详见[运行时参数](SPEC-wechat-attachments.md#8-配置项定义configpy)。
+
 ## 群聊摘要配置
 
 在机器人参数中开启 `enable_group_summary`，保持 `group_reply_mode: mention`。

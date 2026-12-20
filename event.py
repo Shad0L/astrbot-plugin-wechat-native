@@ -329,6 +329,13 @@ def convert_message(
             quoted_text = "[语音]"
         elif state == "recalled":
             quoted_text = "引用消息已撤回"
+        elif (
+            getattr(config, "enable_attachments", False)
+            and quote.get("type") == 49
+            and quote.get("appMessageType") == 6
+        ):
+            name = re.sub(r"[\x00-\x1f\x7f/\\]", "_", str(quote.get("embeddedText") or ""))[:120]
+            quoted_text = f"[文件] {name}"
         elif state == "unsupported":
             quoted_text = "不支持此引用消息的内容"
             embedded_text = quote.get("embeddedText")

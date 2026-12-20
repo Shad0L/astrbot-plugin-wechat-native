@@ -1,3 +1,4 @@
+import {createAttachments} from "./attachments.js";
 import {createGroupView} from "./groups.js";
 
 const byId = id => document.getElementById(id);
@@ -77,6 +78,7 @@ function line(name, value, copy = false) {
 }
 
 export function createProfileView(bridge, select) {
+  const attachments = createAttachments(bridge, select);
   const groups = createGroupView(bridge, select);
   const overview = byId("overview-view");
   const account = byId("account-view");
@@ -120,11 +122,12 @@ export function createProfileView(bridge, select) {
     return bridge.apiPost("connection/profile", params);
   }
 
-  function showAccount(active, showGroups = false) {
+  function showAccount(active, showGroups = false, files = false) {
+    attachments.show(files);
     groups.show(showGroups, online);
-    overview.hidden = active || showGroups;
+    overview.hidden = active || showGroups || files;
     account.hidden = !active;
-    byId("overview-tab").setAttribute("aria-pressed", String(!active && !showGroups));
+    byId("overview-tab").setAttribute("aria-pressed", String(!active && !showGroups && !files));
     byId("account-tab").setAttribute("aria-pressed", String(active));
     byId("go-login").hidden = active || !login;
     if (active && online) load();
@@ -153,7 +156,7 @@ export function createProfileView(bridge, select) {
     const firstLogin = needsLogin && !login;
     login = needsLogin;
     if (!online) clear();
-    if (firstLogin) showAccount(true);
+    if (firstLogin && byId('attachments-view').hidden) showAccount(true);
     groups.connection(online);
     byId("go-login").hidden = !login || !account.hidden;
     if (online && !account.hidden) load();
@@ -492,6 +495,7 @@ export function createProfileView(bridge, select) {
   };
   byId("close-profile").onclick = () => modal.close();
   byId("overview-tab").onclick = () => showAccount(false);
+  byId("attachments-tab").onclick = () => showAccount(false, false, true);
   byId("groups-tab").onclick = () => showAccount(false, true);
   byId("go-login").onclick = byId("account-tab").onclick = () => showAccount(true);
   byId("sync-profile").onclick = () => load(true);
@@ -517,6 +521,7 @@ export function createProfileView(bridge, select) {
   });
   return {connection, reset() {
     online = login = false;
+    attachments.reset();
     groups.connection(false);
     clear();
     byId("go-login").hidden = true;

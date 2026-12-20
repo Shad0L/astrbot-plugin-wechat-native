@@ -249,7 +249,8 @@ class _OversizedJSON(NativeAPIError):
 
 
 class MediaError(Exception):
-    def __init__(self, reason: str = "unavailable", *, media_kind: str = "image"):
+    def __init__(self, reason: str = "unavailable", *, media_kind: str = "image", byte_size=None):
+        self.byte_size = byte_size
         self.media_kind = media_kind if media_kind in {"pdf", "voice", "sticker"} else "image"
         messages = {
             "pdf": PDF_ERROR_MESSAGES,
@@ -1667,7 +1668,7 @@ class NativeClient:
         params = {"representation": "preview"} if preview else None
         return await self._download_content(path, params=params, max_bytes=max_bytes)
 
-    async def _download_content(self, path, *, max_bytes, params=None):
+    async def _download_content(self, path, *, max_bytes, params=None, sink=None, guard=None):
         if self.closed:
             raise NativeAPIError(0)
         try:
@@ -1686,13 +1687,19 @@ class NativeClient:
                         response.close()
                         raise MediaError("too_large")
                 data = bytearray()
+                count = 0
                 chunk_size = max(1, min(65536, max_bytes + 1))
                 async for chunk in response.content.iter_chunked(chunk_size):
-                    if len(data) + len(chunk) > max_bytes:
+                    if count + len(chunk) > max_bytes:
                         response.close()
                         raise MediaError("too_large")
-                    data.extend(chunk)
-                if expected_length is not None and len(data) != expected_length:
+                    count += len(chunk)
+                    if sink is None:
+                        data.extend(chunk)
+                    else:
+                        _check_guard(guard)
+                        await asyncio.to_thread(sink.write, chunk)
+                if expected_length is not None and count != expected_length:
                     raise MediaError("unavailable")
                 return bytes(data), response.content_type or "application/octet-stream"
         except (aiohttp.ClientError, TimeoutError, OSError):
@@ -2301,25 +2308,19 @@ class NativeClient:
             raise MediaError("not_pdf", media_kind="pdf")
         return pdfs
 
-    async def _fetch_pdf(
-        self,
-        message_id: str,
-        *,
-        max_bytes: int,
-        guard=None,
-        item_id: str | None = None,
-        item_filename: str | None = None,
-    ) -> tuple[bytes, str]:
-        assets = await self._load_pdf_assets(
-            message_id, guard, item_id=item_id, item_filename=item_filename
-        )
+    async def _ready_file(self, assets, message_id, max_bytes, guard, item_id, reload_assets):
         asset = assets[0]
         state = asset.get("state")
         size = asset.get("byteLength")
         if not isinstance(size, int):
             size = asset.get("advertisedByteLength")
         if isinstance(size, int) and size > max_bytes:
-            raise MediaError("too_large", media_kind="pdf")
+            advertised = asset.get("advertisedByteLength")
+            raise MediaError(
+                "too_large",
+                media_kind="pdf",
+                byte_size=max(size, advertised) if isinstance(advertised, int) else size,
+            )
         if state != "available":
             if state in {"expired", "recalled", "unsupported", "unavailable", "failed"}:
                 reason = {
@@ -2358,9 +2359,7 @@ class NativeClient:
                 guard=guard,
                 item_id=item_id,
             )
-            refreshed = await self._load_pdf_assets(
-                message_id, guard, item_id=item_id, item_filename=item_filename
-            )
+            refreshed = await reload_assets()
             asset = next((a for a in refreshed if a.get("state") == "available"), None)
             if asset is None:
                 raise MediaError("unavailable", media_kind="pdf")
@@ -2368,11 +2367,88 @@ class NativeClient:
         if isinstance(byte_len, int) and byte_len <= 0:
             raise MediaError("unavailable", media_kind="pdf")
         adv_len = asset.get("advertisedByteLength")
-        if isinstance(byte_len, int) and byte_len > max_bytes:
-            raise MediaError("too_large", media_kind="pdf")
-        if isinstance(adv_len, int) and adv_len > max_bytes:
-            raise MediaError("too_large", media_kind="pdf")
+        size = max((n for n in (byte_len, adv_len) if isinstance(n, int)), default=0)
+        if size > max_bytes:
+            raise MediaError("too_large", media_kind="pdf", byte_size=size)
         _check_guard(guard)
+        return asset
+
+    async def fetch_file(self, message_id, dest_path, *, max_bytes, guard=None):
+        async def load():
+            items = await self._load_assets(message_id, "file", quoted=False, guard=guard)
+            originals = [a for a in items if _effective_variant(a) in ("original", "")]
+            if len(originals) != 1:
+                raise MediaError("unavailable")
+            return originals
+
+        asset = await self._ready_file(await load(), message_id, max_bytes, guard, None, load)
+        path = self.prefix + "/media/" + quote(asset["id"], safe="") + "/content"
+        with dest_path.open("wb") as out:
+            await self._download_content(path, max_bytes=max_bytes, sink=out, guard=guard)
+        _check_guard(guard)
+        if asset.get("byteLength") not in (None, dest_path.stat().st_size):
+            raise MediaError("unavailable")
+        return asset["filename"], asset.get("sha256")
+
+    async def file_limit(self):
+        caps = await self._request("GET", self.prefix + "/capabilities")
+        limits = caps.get("mediaSendMaxBytes")
+        size = limits.get("file") if isinstance(limits, dict) else None
+        upload = caps.get("mediaUploadMaxBytes")
+        if (
+            "file" not in (caps.get("mediaKinds") or [])
+            or type(size) is not int
+            or type(upload) is not int
+            or min(size, upload) <= 0
+        ):
+            raise ValueError("Native 未提供文件发送能力")
+        return min(size, upload)
+
+    async def send_file(self, thread, path, item, key, *, before_send, record_job):
+        try:
+            if item["byte_size"] > await self.file_limit():
+                raise ValueError("文件超限")
+            await before_send()
+            with path.open("rb") as stream:
+                source = await self._upload_source(
+                    stream,
+                    item["mime_type"],
+                    item["filename"],
+                    key,
+                    expected=item,
+                    upload_seconds=VIDEO_TRANSFER_TIMEOUT,
+                )
+        except (NativeAPIError, SendError, OSError) as error:
+            # No /sends request has been submitted at this point.
+            raise ValueError("附件上传未完成") from error
+        return await self._send_media(
+            thread,
+            b"",
+            item["mime_type"],
+            key,
+            kind="file",
+            filename=item["filename"],
+            source=source,
+            record_job=record_job,
+            before_send=before_send,
+        )
+
+    async def _fetch_pdf(
+        self,
+        message_id: str,
+        *,
+        max_bytes: int,
+        guard=None,
+        item_id: str | None = None,
+        item_filename: str | None = None,
+    ) -> tuple[bytes, str]:
+        async def load():
+            return await self._load_pdf_assets(
+                message_id, guard, item_id=item_id, item_filename=item_filename
+            )
+
+        asset = await self._ready_file(await load(), message_id, max_bytes, guard, item_id, load)
+        byte_len = asset.get("byteLength")
         try:
             data, _ = await self.media_content(asset["id"], preview=False, max_bytes=max_bytes)
         except NativeAPIError as error:
@@ -2789,15 +2865,17 @@ class NativeClient:
 
     async def _upload_source(
         self,
-        data: bytes,
+        data,
         content_type: str,
         filename: str,
         key: str,
         *,
         upload_seconds: float | None = None,
+        expected=None,
     ) -> dict:
-        """Stage bytes once and verify the returned source identity."""
-        form = aiohttp.FormData()
+        """Upload bytes or a verified attachment stream and check the source identity."""
+        # Native needs the original UTF-8 filename, not a percent-encoded display name.
+        form = aiohttp.FormData(quote_fields=expected is None)
         form.add_field("file", data, filename=filename, content_type=content_type)
         options = {}
         if upload_seconds is not None:
@@ -2806,8 +2884,9 @@ class NativeClient:
         if (
             not isinstance(source.get("id"), str)
             or not source["id"]
-            or source.get("byteLength") != len(data)
-            or source.get("sha256") != hashlib.sha256(data).hexdigest()
+            or source.get("byteLength") != (expected["byte_size"] if expected else len(data))
+            or source.get("sha256")
+            != (expected["sha256"] if expected else hashlib.sha256(data).hexdigest())
         ):
             raise SendError("upload_identity_mismatch", key)
         return source

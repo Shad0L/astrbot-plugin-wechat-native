@@ -81,6 +81,19 @@
 英文等价命令为 `/bind_alert`、`/test_alert`、`/alert_status`、`/unbind_alert`。
 每次事故最多尝试一次断线和一次恢复通知；平台调用成功不等于实际送达。
 
+## 微信附件库
+
+在[机器人配置](configuration.md#微信附件库)中开启 `enable_attachments`。请先确认[持久卷](deployment.md)位置。使用日常 Token 的 `read`、`media`、`send` 权限。发送时检查 Native 是否支持 `file` 及实际大小上限。
+
+1. **保存**。AstrBot 管理员在私聊引用一个已上传的文件说“保存为产品说明书，客户索要手册时使用”。需要开启 `enable_media`。无引用时仅尝试识别近 5 分钟内唯一的本人文件。默认存进仅管理员可见的「待整理」。显式导入成功后，微信撤回不会删除副本。
+2. **授权**。Dashboard 管理员在「附件管理」新建目录，选择仅管理员、公开或仅指定会话。公开覆盖所有允许回复的私聊和群聊。将文件移入目标目录并保存。删除目录会把文件移回待整理。也可以直接在面板上传、下载、停用或替换原件。
+3. **取件**。在获授权的聊天中说“找一下产品说明书，发我最新版”。群聊仍受白名单与群唤醒规则限制。检索候选按请求人和会话保留 10 分钟，过期或版本变化要重新检索确认。每条触发消息最多发送一份。Native 受理不代表微信已经送达，结果未知时请核对原回执，勿直接重发。
+4. **维护**。管理员私聊可引用新版要求替换，也可更新用途或删除附件。群内即使由管理员发言也不提供写工具。
+
+人格需开放 `wechat_search_attachments`、`wechat_send_attachment`。管理员私聊另有 `wechat_save_attachment`、`wechat_update_attachment`、`wechat_delete_attachment`。宿主 INFO 日志可能记录工具参数和结果，敏感部署建议将全局日志级别设为 WARNING 或更高。
+
+**隐私**　自动描述默认关闭。手动生成草稿会向默认模型发送文件名和有限的内容样本。引用 PDF 时原有媒体识别仍可能把正文提供给聊天模型。敏感文件建议直接通过面板上传，关闭自动识别并避免生成草稿。后缀检查不能替代病毒扫描，请勿分发来源不明的文件。
+
 ## 微信收藏笔记（Native v4.5.0）
 
 启用 `enable_wechat_actions`，为当前 Native 账号配置独立的 `admin_token_file`。日常 Token 保留 `read`、`media` 和 `send` 权限。如果当前人格限制了可用工具，请启用 `wechat_save_favorite_note` 和 `wechat_get_favorite_note`。这两个工具只在符合机器人私聊规则的 AstrBot 管理员私聊中使用。 [Token 配置](deployment.md)

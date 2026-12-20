@@ -7,6 +7,7 @@
     <title>WeChat Native 面板</title>
     <link rel="stylesheet" href="./style.css" />
     <link rel="stylesheet" href="./groups.css" />
+    <link rel="stylesheet" href="./attachments.css" />
   </head>
   <body>
     <main class="panel" aria-labelledby="title">
@@ -54,7 +55,9 @@
         <button id="overview-tab" aria-pressed="true">数据概览</button>
         <button id="account-tab" aria-pressed="false">账号管理</button>
         <button id="groups-tab" aria-pressed="false">群聊管理</button>
+        <button id="attachments-tab" aria-pressed="false">附件管理</button>
       </nav>
+      <section id="attachments-view" hidden aria-label="附件管理"></section>
       <div class="connection-notice" aria-label="连接提示">
         <div id="connection-reason" class="connection-reason" hidden>
           <svg class="notice-icon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">

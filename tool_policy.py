@@ -7,6 +7,7 @@ re-checks authorization when it runs.
 
 import functools
 
+from . import attachment_tools
 from .article_tools import READ_ARTICLE, article_context
 from .contact_card_tools import ADD_FROM_CARD, CARD_TOOLS, READ_CARD, SEND_CARD, card_context
 from .favorite_notes import (
@@ -53,6 +54,7 @@ ALL_WECHAT_TOOLS = (
     }
     | GROUP_MANAGEMENT_TOOLS
     | PROFILE_TOOLS
+    | attachment_tools.TOOLS
     | FAVORITE_NOTE_TOOLS
     | MOMENT_TOOLS
     | FRIEND_TOOLS
@@ -116,6 +118,9 @@ class _Checks:
 
 def _visible(name, checks):
     event = checks.event
+    if name in attachment_tools.TOOLS:
+        ctx = checks.ctx(send=True)
+        return ctx is not None and attachment_tools.allowed(ctx, name)
     if name in HISTORY_READ_TOOLS:
         return checks.ctx() is not None
     if name in GROUP_READ_TOOLS:
