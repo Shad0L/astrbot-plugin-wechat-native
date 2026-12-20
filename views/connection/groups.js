@@ -29,7 +29,7 @@ export function createGroupView(bridge, select) {
   const avatar=(g,i)=>`<span class="avatar" style="--hue:${218+i*53}">${esc(Array.from(g.name)[0])}</span>`
   const empty=text=>`<div class="empty">${esc(text)}</div>`
   const manager=()=>editable && ["群主","管理员"].includes(group.role)
-  const actionIcon=(key,title,svg)=>`<button class="link icon ${key==="clear"?"red":""}" data-do="${key}" title="${title}" aria-label="${title}">${icon(svg)}</button>`
+  const actionIcon=(key,title,svg)=>`<button class="btn btn-ghost btn-icon icon ${key==="clear"?"red":""}" data-do="${key}" title="${title}" aria-label="${title}">${icon(svg)}</button>`
   let epoch=0, online=false, scope, groups=[], group, revision, editable, tab, people=[], contacts=[]
   let listCursor, searchTimer, toastTimer, busy=false, directoryId=0, modalId=0
 
@@ -50,7 +50,10 @@ export function createGroupView(bridge, select) {
   }
   function modal(title,body) {
     close()
-    dialog.innerHTML=`<h3 id="group-title">${esc(title)}<button class="push" aria-label="关闭" data-do="close">${icon("close")}</button></h3>${body}`
+    dialog.innerHTML=`<div class="dlg-head">
+      <h3 id="group-title">${esc(title)}</h3>
+      <button class="btn btn-ghost btn-icon" aria-label="关闭" data-do="close">${icon("close")}</button>
+    </div><div class="dlg-body">${body}</div>`
     dialog.showModal()
   }
   dialog.oncancel=e=>{e.preventDefault();if(!busy)close()}
@@ -149,11 +152,11 @@ export function createGroupView(bridge, select) {
       "全部回复":"支持的群消息会唤醒 AstrBot。"}
     detail.innerHTML=back+`<div class="box"><div class="hero row">${landscape}${avatar(group,index)}
       <div><h2>${esc(group.name)}</h2><div class="row"><code>${esc(group.room)}</code>${actionIcon("copy","复制群 ID","copy")}</div></div>
-      <span class="push"></span>${editable?`<button class="mini" data-do="qr" title="群二维码" aria-label="群二维码">${icon("qr")}</button>`:""}
-      <button class="mini" data-do="sync" aria-label="同步群资料">${icon("sync")}</button></div>
+      <span class="push"></span>${editable?`<button class="btn btn-icon" data-do="qr" title="群二维码" aria-label="群二维码">${icon("qr")}</button>`:""}
+      <button class="btn btn-icon" data-do="sync" aria-label="同步群资料">${icon("sync")}</button></div>
       <div class="tabs">${["群资料","群成员","群设置"].map((name,n)=>`<button data-tab="${n}">${name}</button>`).join("")}</div>
       <div id="group-pane" class="pane"></div></div>
-      <div class="box rule"><h3>${icon("bot")}机器人回复规则 <span class="tag">${esc(group.rule)}</span><small class="push">只读</small></h3>
+      <div class="box rule"><h3>${icon("bot")}机器人回复规则 <span class="tag tag-blue">${esc(group.rule)}</span><small class="push">只读</small></h3>
       <p>${esc(explanation[group.rule])}</p><small>按已保存配置判断。如需调整，请前往 AstrBot → 机器人配置。</small></div>`
     pane()
   }
@@ -166,15 +169,15 @@ export function createGroupView(bridge, select) {
     if(tab===0){
       const edit=k=>actionIcon(k,"编辑"+labels[k],"edit")
       target.innerHTML=field("群名称",esc(group.name),manager()?edit("name"):"")+
-        field("群主",esc(group.owner||"未知"))+field("我的身份",`<span class="tag">${esc(group.role)}</span>`)+
+        field("群主",esc(group.owner||"未知"))+field("我的身份",`<span class="tag tag-blue">${esc(group.role)}</span>`)+
         ["nick","remark"].map(k=>field(labels[k],esc(group[k]||"未设置"),editable?edit(k):"")).join("")+
         `<div class="notice"><div class="row"><b>${icon("notice")} 群公告</b><span class="push"></span>
         ${manager()?edit("notice")+(group.notice?actionIcon("clear","清空群公告","trash"):""):""}</div><p>${esc(group.notice||"暂无群公告")}</p></div>`+
         (editable?"":"<small>只读模式，请检查在群状态和管理凭据。</small>")
     } else if(tab===1) {
       target.innerHTML=`<div class="row toolbar"><label>${icon("search")}<input type="search" id="members-search" placeholder="搜索群成员"></label>
-        <button class="mini" data-do="sync_members">${icon("sync")}同步成员</button>
-        ${manager()?`<button class="primary" data-do="invite">${icon("plus")}添加成员</button>`:""}</div>
+        <button class="btn" data-do="sync_members">${icon("sync")}同步成员</button>
+        ${manager()?`<button class="btn btn-primary" data-do="invite">${icon("plus")}添加成员</button>`:""}</div>
         <small>本地成员记录可能不完整</small><div class="roster" id="members-list"></div>`
       directory("members")
     } else {
@@ -201,7 +204,7 @@ export function createGroupView(bridge, select) {
       cursor=data.cursor
       node.innerHTML=rows.map((p,i)=>`<div class="row member"><div>${esc(p.name)}${p.me?"（我）":""}<small>${esc(p.uid)}</small></div>
         <span class="push"></span>${friends?`<button class="link" data-add="${i}">添加</button>`:
-        `<span class="tag">${esc(p.role)}</span><button class="link" data-person="${i}">查看</button>`+
+        `<span class="tag tag-blue">${esc(p.role)}</span><button class="link" data-person="${i}">查看</button>`+
         (manager()&&!p.me&&p.role==="普通成员"?`<button class="red" data-remove="${i}">移除</button>`:"")}</div>`).join("")+
         (cursor?'<button class="link more">加载更多</button>':rows.length?"":empty("暂无匹配结果"))
       if(cursor)node.querySelector(".more").onclick=()=>load(true)
@@ -229,14 +232,14 @@ export function createGroupView(bridge, select) {
   }
   function confirmAction(action,value,message,label){
     modal(label,`<p>${esc(group.name)} · ${esc(group.room)}</p><p>${esc(message)}</p>
-      <div class="row actions"><button class="mini" data-do="close">取消</button><button id="group-confirm" class="${action==="add"?"primary":"danger"}">${label}</button></div>`)
+      <div class="dlg-foot"><button class="btn" data-do="close">取消</button><button id="group-confirm" class="btn ${action==="add"?"btn-primary":"btn-danger-outline"}">${label}</button></div>`)
     $("group-confirm").onclick=()=>submit(action,value)
   }
   function edit(key,draft=group[key]){
     modal("编辑"+labels[key],`<form id="group-form">
-      ${key==="notice"?'<textarea rows="6" maxlength="2000" id="group-value"></textarea>':'<input id="group-value">'}
-      <div class="row actions"><button type="button" class="mini" data-do="close">取消</button>
-      <button class="primary">${key==="notice"?"预览":"保存"}</button></div></form>`)
+      ${key==="notice"?'<textarea rows="6" maxlength="2000" class="input" id="group-value"></textarea>':'<input class="input" id="group-value">'}
+      <div class="dlg-foot"><button type="button" class="btn" data-do="close">取消</button>
+      <button class="btn btn-primary">${key==="notice"?"预览":"保存"}</button></div></form>`)
     const input=$("group-value")
     input.value=draft??""
     input.focus()
@@ -245,7 +248,7 @@ export function createGroupView(bridge, select) {
       const value=input.value.trim()
       if(!value && key!=="remark"){notify(labels[key]+"不能为空");return}
       if(key!=="notice")return submit(key,value)
-      modal("群公告预览",`<p id="group-notice-preview"></p><div class="row actions"><button class="mini" id="group-revise">返回编辑</button><button class="primary" id="group-publish">发布</button></div>`)
+      modal("群公告预览",`<p id="group-notice-preview"></p><div class="dlg-foot"><button class="btn" id="group-revise">返回编辑</button><button class="btn btn-primary" id="group-publish">发布</button></div>`)
       $("group-notice-preview").textContent=value
       $("group-revise").onclick=()=>edit(key,value)
       $("group-publish").onclick=()=>submit(key,value)
@@ -294,7 +297,7 @@ export function createGroupView(bridge, select) {
           const img=document.createElement("img")
           img.src=data.image
           img.alt="群邀请二维码"
-          dialog.append(img)
+          dialog.querySelector(".dlg-body").append(img)
         }
       }
     }

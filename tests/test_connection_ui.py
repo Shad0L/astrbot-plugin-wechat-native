@@ -1375,3 +1375,60 @@ def test_attachment_directory_picker(page):
         assert second["y"] > first["y"] + first["height"]
         items.first.click()
     expect(dlg.locator('[name="targets"]')).to_have_value("甲@chatroom\n甲")
+
+
+def test_panel_shared_control_styles(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, dict(health="online", state="connected", wechat_online=True))
+    page.evaluate("""() => {
+      const group={room:"r@chatroom",name:"开发群",role:"管理员",joined:true};
+      window.AstrBotPluginView.apiPost=async (path,args)=>{
+        if(path==="connection/attachments")return {ok:true,items:[],directories:[],
+          stats:{used:0,logical:0,quota:1024}};
+        if(path==="connection/profile")return {profile:{nickname:"小橘",region:{},cover:{}},
+          revision:"rev",editable:true};
+        if(args.action==="list")return {items:[group],scope:"s"};
+        return {group,editable:true,revision:"rev"};
+      };
+    }""")
+    page.set_default_timeout(2000)
+
+    def styles(selector):
+        return page.locator(selector).first.evaluate("""el=>{
+          const s=getComputedStyle(el);
+          return [s.fontFamily,s.fontSize,s.fontWeight,s.lineHeight,s.borderRadius,
+                  s.padding,s.backgroundColor,s.color];
+        }""")
+
+    def dialog_styles(title, field, save):
+        return {
+            "title": styles(title),
+            "close": styles('dialog[open] [aria-label="关闭"]'),
+            "input": styles(field),
+            "save": styles(save),
+            "dialog": styles("dialog[open]"),
+        }
+
+    refresh = styles("#test-connection")
+    page.click("#attachments-tab")
+    page.locator("#attachments-view [data-folder]").wait_for()
+    reference_button = styles("#attachments-view .volume-actions button")
+    page.get_by_role("button", name="新建").click()
+    reference = dialog_styles(
+        "dialog[open] h3", 'dialog[open] [name="name"]', "dialog[open] .btn-primary"
+    )
+    page.keyboard.press("Escape")
+    page.click("#account-tab")
+    page.click("#edit-profile")
+    account = dialog_styles(
+        "#dialog-title", "#profile-input-nickname", "#dialog-body .profile-write"
+    )
+    page.keyboard.press("Escape")
+    page.click("#groups-tab")
+    page.click("#groups-view .item")
+    page.get_by_role("button", name="编辑群名称").click()
+    group = dialog_styles("#group-title", "#group-value", "#group-form button:last-child")
+    assert refresh == reference_button
+    assert account == reference
+    assert group == reference

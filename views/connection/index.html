@@ -40,7 +40,7 @@
               <dd id="wechat-status">未检测</dd>
             </div>
           </dl>
-          <button id="test-connection" class="refresh-btn" type="button" disabled>
+          <button id="test-connection" class="btn refresh-btn" type="button" disabled>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
               <polyline points="21 3 21 9 15 9"/>
@@ -66,7 +66,7 @@
           </svg>
           <p id="failure-reason" role="alert"></p>
         </div>
-        <button id="go-login" class="refresh-btn" hidden>前往登录</button>
+        <button id="go-login" class="btn refresh-btn" hidden>前往登录</button>
         <section id="login-panel" class="login-card" aria-labelledby="login-title" hidden>
           <div class="login-info">
             <div class="login-heading">
@@ -94,7 +94,7 @@
                 <span>恢复上线</span>
               </li>
             </ol>
-            <button id="login-retry" type="button" hidden>重新获取二维码</button>
+            <button id="login-retry" class="btn" type="button" hidden>重新获取二维码</button>
           </div>
           <img id="login-qr" alt="请使用手机微信扫描此登录二维码" width="184" height="184" hidden />
         </section>
@@ -118,23 +118,23 @@
           <article class="profile-card">
             <div id="profile-cover">
               <button id="view-cover" aria-label="预览朋友圈封面" hidden><img alt="朋友圈封面"></button>
-              <button id="change-cover">更换封面</button>
+              <button id="change-cover" class="btn btn-sm">更换封面</button>
             </div>
             <div class="profile-identity">
               <button id="profile-avatar" aria-label="预览头像" aria-haspopup="dialog">
                 <img hidden alt="头像"><span>微信</span>
               </button>
               <div class="profile-bio">
-                <strong id="profile-name"></strong><span class="profile-online">在线</span>
+                <strong id="profile-name"></strong><span class="profile-online tag tag-green">在线</span>
                 <div id="profile-alias"></div><div id="profile-signature"></div>
               </div>
-              <button id="personal-qr">我的二维码</button>
+              <button id="personal-qr" class="btn">我的二维码</button>
             </div>
           </article>
           <div class="profile-grid">
             <section class="profile-card">
               <h2>个人资料
-                <button id="edit-profile" class="profile-icon" aria-label="编辑个人资料" title="编辑个人资料">
+                <button id="edit-profile" class="btn btn-ghost btn-icon profile-icon" aria-label="编辑个人资料" title="编辑个人资料">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
                     <path d="M9 15l1-4 9-9 3 3-9 9-4 1ZM17 4l3 3"/>
@@ -145,7 +145,7 @@
             </section>
             <section class="profile-card">
               <h2>账号信息
-                <button id="sync-profile" class="profile-icon" aria-label="从微信同步资料" title="从微信同步资料">
+                <button id="sync-profile" class="btn btn-ghost btn-icon profile-icon" aria-label="从微信同步资料" title="从微信同步资料">
                   <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8.28M21 3v5.28h-5.28"/>
                   </svg>
@@ -156,8 +156,13 @@
           </div>
         </div>
         <dialog id="profile-dialog" aria-labelledby="dialog-title">
-          <h2><span id="dialog-title"></span><button id="close-profile" aria-label="关闭">×</button></h2>
-          <div id="dialog-body"></div>
+          <div class="dlg-head">
+            <h3 id="dialog-title"></h3>
+            <button id="close-profile" class="btn btn-ghost btn-icon" aria-label="关闭">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+            </button>
+          </div>
+          <div id="dialog-body" class="dlg-body"></div>
         </dialog>
       </div>
 
@@ -234,7 +239,7 @@
               <h2 id="threads-title">对话与群组活跃度排行</h2>
               <span class="card-hint">浅灰条 = 总消息热度 · 钴蓝条 = 机器人回复</span>
             </div>
-            <button id="toggle-privacy" class="privacy-btn" type="button" aria-pressed="false">
+            <button id="toggle-privacy" class="btn btn-sm privacy-btn" type="button" aria-pressed="false">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
                 <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>

@@ -12,7 +12,7 @@ function element(tag, text = "", className = "") {
   return node;
 }
 
-function button(text, onclick, className) {
+function button(text, onclick, className = "btn") {
   const node = element("button", text, className);
   node.type = "button";
   node.onclick = onclick;
@@ -68,7 +68,7 @@ function line(name, value, copy = false) {
       if (!target.isConnected) return;
       if (copied) toast(name + "已复制");
       else toast("浏览器限制了剪贴板访问，已选中内容", "error");
-    }, "profile-icon copy");
+    }, "btn btn-ghost btn-icon profile-icon copy");
     copyButton.title = "复制" + name;
     copyButton.setAttribute("aria-label", copyButton.title);
     copyButton.append(byId("copy-icon").content.cloneNode(true));
@@ -250,7 +250,7 @@ export function createProfileView(bridge, select) {
     const rows = Object.entries(labels).map(([key, name]) => {
       const row = line(name, fields[key]);
       if (key === "signature" && editable) {
-        const generate = button("", generateSignature, "profile-icon signature-generate");
+        const generate = button("", generateSignature, "btn btn-ghost btn-icon profile-icon signature-generate");
         generate.title = "AI 生成并保存签名";
         generate.setAttribute("aria-label", generate.title);
         generate.append(byId("signature-icon").content.cloneNode(true));
@@ -281,7 +281,7 @@ export function createProfileView(bridge, select) {
   }
 
   function actions(...items) {
-    const row = element("div", "", "profile-actions");
+    const row = element("div", "", "profile-actions dlg-foot");
     row.append(...items);
     return row;
   }
@@ -365,7 +365,7 @@ export function createProfileView(bridge, select) {
     const form = element("form");
     const inputs = {};
     const preview = element("small");
-    const save = button("保存修改", () => submit("patch", {fields: changes()}), "primary profile-write");
+    const save = button("保存修改", () => submit("patch", {fields: changes()}), "btn btn-primary profile-write");
     const bytes = text => new TextEncoder().encode(text).length;
     const changes = () => {
       const fields = {};
@@ -385,6 +385,7 @@ export function createProfileView(bridge, select) {
       }
       field.value = value || "";
       inputs[key] = field;
+      field.className = "input";
       field.id = "profile-input-" + key;
       caption.htmlFor = field.id;
       row.append(caption, field);
@@ -413,13 +414,13 @@ export function createProfileView(bridge, select) {
     const img = element("img");
     img.alt = "个人名片二维码";
     img.src = src;
-    const download = element("a", "保存二维码");
+    const download = element("a", "保存二维码", "btn btn-primary");
     download.href = src;
     download.download = "wechat-qr." + src.split(";")[0].split("/")[1];
     const reset = button("重置二维码", () => {
       dialog("重置个人二维码？", element("p", "原有二维码将失效，已分享的旧码将无法继续使用。"),
-        actions(button("取消", () => modal.close()), button("确认重置", () => submit("reset"), "danger profile-write")));
-    }, "danger profile-write");
+        actions(button("取消", () => modal.close()), button("确认重置", () => submit("reset"), "btn btn-danger-outline profile-write")));
+    }, "btn btn-danger-outline profile-write");
     dialog("我的二维码", img, actions(reset, download));
   }
 
@@ -438,7 +439,7 @@ export function createProfileView(bridge, select) {
       const image = canvas.toDataURL(face ? "image/png" : "image/jpeg", .94).split(",")[1];
       if (image.length > 13981016) toast("图片过大，请选择较小的图片。", "error");
       else submit("upload", {kind, image});
-    }, "primary profile-write");
+    }, "btn btn-primary profile-write");
     canvas.hidden = zoom.hidden = save.disabled = true;
     const id = dialog(face ? "更换头像" : "更换朋友圈封面",
       element("p", "选择或拖入 10 MiB 以内的图片，拖动调整位置。动图仅保留静态画面。"),
@@ -511,7 +512,7 @@ export function createProfileView(bridge, select) {
       }
       dialog(img.alt, img.cloneNode());
       if (kind === "avatar" && info.editable) {
-        body.append(actions(button("更换头像", () => photo(kind), "primary profile-write")));
+        body.append(actions(button("更换头像", () => photo(kind), "btn btn-primary profile-write")));
       }
     };
   }
