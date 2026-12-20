@@ -1165,10 +1165,14 @@ def test_attachment_editor(page):
       window.AstrBotPluginView.apiPost=async (_,v)=>{
         if (v.action==='overview') return {ok:true,stats:{used:0,quota:1048576,max:1024,logical:0},
           directories:[{id:'inbox',name:'待整理',visibility:'admin_only',targets:[]},
-            {id:'pub',name:'销售',visibility:'selected',targets:['saved@chatroom']}],
+            {id:'pub',name:'销售',visibility:'selected',targets:['saved@chatroom','alice','unknown']}],
           items:[{id:'att_00000001',dir_id:'inbox',title:'报告',filename:'doc'.repeat(35)+'.txt',ext:'txt',
              status:'disabled',aliases:['旧称'],file_revision:1,source_kind:'chat',byte_size:8,
              mime_type:'text/plain',sha256:'a'.repeat(64),send_count:3}]};
+        if(v.action==='target_names' && v.id==='pub')
+          return new Promise(resolve=>window.showNames=()=>resolve({
+            ok:true,names:{'saved@chatroom':'研发群',alice:'小林',unknown:'旧会话'}
+          }));
         if(v.action==='targets')return {ok:false,reason:'请检查连接或手动填写会话 ID。'};
         window.edited=v; return {ok:true};
       }
@@ -1185,9 +1189,18 @@ def test_attachment_editor(page):
     root.locator('[data-folder="pub"]').click()
     root.get_by_role("button", name="编辑目录权限").click()
     dlg = root.locator("dialog")
+    page.wait_for_function("!!window.showNames", timeout=1500)
+    expect(dlg.get_by_text("unknown", exact=True)).to_be_visible()
+    dlg.get_by_role("button", name="移除unknown").click()
+    page.evaluate("window.showNames()")
+    expect(dlg.get_by_text("旧会话", exact=True)).to_have_count(0)
+    expect(dlg.get_by_text("研发群", exact=True)).to_be_visible(timeout=1000)
+    expect(dlg.get_by_text("小林", exact=True)).to_be_visible()
+    dlg.get_by_role("button", name="移除小林").click()
     dlg.get_by_role("button", name="查找好友").click()
     expect(dlg.locator(".af-note")).to_contain_text("手动填写")
     ids = dlg.locator('[name="targets"]')
+    dlg.get_by_text("手动编辑会话 ID").click()
     expect(ids).to_have_value("saved@chatroom")
     expect(ids).to_be_editable()
     dlg.get_by_role("button", name="关闭").click()
@@ -1374,6 +1387,7 @@ def test_attachment_directory_picker(page):
         first, second = [item.bounding_box() for item in items.all()]
         assert second["y"] > first["y"] + first["height"]
         items.first.click()
+    expect(dlg.get_by_role("button",name="移除甲")).to_have_count(2)
     expect(dlg.locator('[name="targets"]')).to_have_value("甲@chatroom\n甲")
 
 

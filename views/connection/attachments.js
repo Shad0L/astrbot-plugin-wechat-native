@@ -211,7 +211,8 @@ export function createAttachments(bridge,select) {
     root.append(notice,volume,layout,toast);
     let data,selected="",folder="",revision=0;
     const dir=id=>data.directories.find(d=>d.id===id);
-    const permissions=d=>labels[d.visibility]+(d.visibility==="selected"?" · "+d.targets.join("、"):"");
+    const permissions=(d,names)=>labels[d.visibility]+(d.visibility==="selected"?" · "+
+      d.targets.map(id=>names?.has(id)?names.get(id)+"（"+id+"）":id).join("、"):"");
     function error(message) {
       if(valid()) (root.querySelector("dialog[open] .af-note")||notice).textContent=message;
     }
@@ -358,18 +359,53 @@ export function createAttachments(bridge,select) {
       }
       pick.hidden=visibility!=="selected";
       body.append(group("field-group",el("span","目录可见范围","field-label"),cards),pick);
-      const ids=field(pick,"授权会话 ID，每行一个，离线可手动填写","targets",d?.targets.join("\n"),"textarea",16000);
+      const manual=el("details","","fold");
+      const manualBody=group("fold-body");
+      manual.append(el("summary","手动编辑会话 ID"),manualBody);
+      const ids=field(manualBody,"每行一个会话 ID，离线时也可编辑","targets",d?.targets.join("\n"),"textarea",16000);
       const query=field(pick,"群名或联系人","query");
       const results=el("div","","af-results");
       const targets=()=>new Set(ids.value.split("\n").map(t=>t.trim()).filter(Boolean));
-      const effective=group("effective-box");
+      const names=new Map();
+      const heading=el("h4"), grants=group("af-grants");
+      const effective=group("grant-section",heading,grants,
+        el("small","保存后对整个目录生效。","field-hint"));
+      let resolving=!!d?.targets.length;
+      function setTarget(room,checked){
+        const selected=targets();
+        if(checked)selected.add(room);
+        else selected.delete(room);
+        ids.value=[...selected].join("\n");
+        syncTargets();
+      }
       const syncTargets=()=>{
         const selected=targets();
         for(const check of results.querySelectorAll("input"))check.checked=selected.has(check.value);
-        effective.textContent="已授权 "+selected.size+" 个会话，保存后对整个目录生效。";
+        heading.textContent="已选会话 · "+selected.size;
+        grants.replaceChildren();
+        for(const room of selected){
+          const title=names.get(room);
+          const remove=button("",()=>setTarget(room,false),"btn btn-ghost btn-icon","close");
+          remove.setAttribute("aria-label","移除"+(title||room));
+          remove.title="移除 "+room;
+          grants.append(group("af-grant",
+            el("span",room.endsWith("@chatroom")?"群聊":"私聊","tag tag-muted"),
+            group("grant-check-meta",el("strong",title||(resolving?"正在读取名称…":"名称暂不可用")),el("small",room)),remove));
+        }
+        if(!selected.size)grants.append(el("small","查找群聊或好友，也可手动填写会话 ID。","field-hint"));
       };
       ids.oninput=syncTargets;
       syncTargets();
+      if(resolving){
+        call("target_names",{id:d.id}).then(res=>{
+          if(!valid() || !dlg.open)return;
+          resolving=false;
+          for(const [room,title] of Object.entries(res?.names||{})){
+            if(!names.has(room))names.set(room,title);
+          }
+          syncTargets();
+        });
+      }
       let requestId=0;
       async function find(friends) {
         const id=++requestId;
@@ -382,26 +418,22 @@ export function createAttachments(bridge,select) {
         for(const r of res.items){
           const check=el("input"), entry=el("label","","grant-check");
           check.type="checkbox";check.value=r.room;
-          check.onchange=()=>{
-            const selected=targets();
-            if(check.checked)selected.add(r.room);
-            else selected.delete(r.room);
-            ids.value=[...selected].join("\n");
-            syncTargets();
-          };
+          if(r.name && r.name!==r.room)names.set(r.room,r.name);
+          check.onchange=()=>setTarget(r.room,check.checked);
           entry.append(check,group("grant-check-meta",el("strong",r.name),el("small",r.room)),
             el("span",r.rule,"tag tag-muted push"));
           results.append(entry);
         }
         syncTargets();
       }
+      pick.prepend(effective);
       pick.append(row(button("查找群聊",()=>find(false)),button("查找好友",()=>find(true))),results,
-        ids.parentElement,effective);
+        manual);
 
       const actions=row(button("保存目录",()=>{
         const v={id:d?.id,name:name.value,description:desc.value,visibility,targets:visibility==="selected"?[...targets()]:[]};
         const run=()=>save(d?"dir_update":"dir_create",v,dlg);
-        if(d && permissions(d)!==permissions(v))confirmChange("目录下全部文件的权限将从 "+permissions(d)+" 改为 "+permissions(v),run);
+        if(d && permissions(d)!==permissions(v))confirmChange("目录下全部文件的权限将从 "+permissions(d,names)+" 改为 "+permissions(v,names),run);
         else run();
       },"btn btn-primary"));
       actions.prepend(button("取消",()=>dlg.close()));

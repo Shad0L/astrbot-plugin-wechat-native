@@ -416,17 +416,6 @@
   .grant-check-meta { min-width: 0; flex: 1; }
   .grant-check-meta small { display: block; font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
 
-  .effective-box {
-    padding: 11px 12px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--canvas);
-    font-size: 12px;
-    display: grid;
-    gap: 4px;
-    color: var(--ink-secondary);
-  }
-  .effective-box strong { color: var(--ink); }
   .audit-dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; font-size: 12px; }
   .audit-dl dt { color: var(--muted); }
   .audit-dl dd { overflow-wrap: anywhere; }
@@ -536,6 +525,11 @@
   }
 
   .af-row {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+  .af-grants {display:grid;max-height:200px;overflow:auto}
+  .af-grant {display:flex;align-items:center;gap:9px;padding:6px 0}
+  .af-grant + .af-grant {border-top:1px solid var(--border)}
+  .af-grant strong {font-size:13px}
+  .af-grant .btn:hover {color:var(--danger);background:var(--danger-soft)}
   .af-results {display:grid;gap:6px;max-height:180px;overflow:auto}
   .privacy-row {
     display: flex;

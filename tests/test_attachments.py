@@ -587,6 +587,14 @@ async def test_panel_targets(serve, tmp_path, monkeypatch):
     async def handler(req):
         if offline:
             return web.Response(status=503)
+        if req.path.endswith("/groups/a@chatroom"):
+            return web.json_response(dict(id="a@chatroom", roomId="a@chatroom", name="项目群"))
+        if req.path.endswith("/contacts/alice"):
+            return web.json_response(dict(id="alice", username="alice", displayName="小林"))
+        if req.path.endswith("/contacts/wrong"):
+            return web.json_response(dict(accountId="b", username="wrong", displayName="跨账号"))
+        if req.path.endswith("/contacts/missing"):
+            return web.Response(status=404)
         if req.path.endswith("/groups"):
             return web.json_response(
                 dict(
@@ -618,7 +626,18 @@ async def test_panel_targets(serve, tmp_path, monkeypatch):
     for friends, expected in [(False, "a@chatroom"), (True, "alice")]:
         res = (await call("targets", friends=friends))[1]
         assert [row["room"] for row in res["items"]] == [expected]
+    directory = (
+        await call(
+            "dir_create",
+            name="项目",
+            visibility="selected",
+            targets=["a@chatroom", "alice", "wrong", "missing"],
+        )
+    )[1]["id"]
+    names = (await call("target_names", id=directory, targets=["other"]))[1]
+    assert names["names"] == {"a@chatroom": "项目群", "alice": "小林"}
     offline = True
+    assert (await call("target_names", id=directory))[1]["names"] == {}
     assert "手动" in (await call("targets"))[1]["reason"]
 
 

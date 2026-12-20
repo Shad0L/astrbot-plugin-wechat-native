@@ -15,7 +15,8 @@ from .config import NativeConfig
 from .connection_probe import saved_robots
 from .group_panel import summary
 from .login_session import LoginError
-from .native_client import NativeClient
+from .native_client import NativeAPIError, NativeClient
+from .panel_analytics import clean_name
 
 
 def preview(path, ext):
@@ -110,6 +111,48 @@ async def describe(context, store, token, dir_id, auto, *, manual=False, item=No
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
+async def target_names(cfg, rooms):
+    """Resolve only saved grants. A failed lookup must not change the grant list."""
+    names = {}
+    if not rooms:
+        return names
+
+    async def lookup(client, room):
+        if room in (".", "..") or room.endswith("@im.chatroom"):
+            return
+        group = room.endswith("@chatroom")
+        try:
+            row = await client.group(room) if group else await client.contact(room)
+        except (NativeAPIError, TimeoutError, OSError, ValueError):
+            return
+        if (
+            not isinstance(row, dict)
+            or row.get("deleted")
+            or row.get("accountId", cfg.account_id) != cfg.account_id
+            or row.get("id", room) != room
+            or row.get("roomId" if group else "username") != room
+        ):
+            return
+        fields = ("name", "displayName") if group else ("remark", "displayName", "alias")
+        for key in fields:
+            name = clean_name(row.get(key))
+            if name and name != room:
+                names[room] = name
+                break
+
+    try:
+        async with asyncio.timeout(4):
+            token = await asyncio.to_thread(cfg.load_token)
+            async with NativeClient(
+                cfg.api_url, cfg.account_id, token, request_timeout=1.5
+            ) as client:
+                for start in range(0, len(rooms), 4):
+                    await asyncio.gather(*(lookup(client, r) for r in rooms[start : start + 4]))
+    except (NativeAPIError, TimeoutError, OSError, ValueError):
+        pass
+    return names
+
+
 async def targets(cfg, v):
     token = await asyncio.to_thread(cfg.load_token)
     async with NativeClient(cfg.api_url, cfg.account_id, token) as client:
@@ -167,6 +210,11 @@ async def handle(store, context, cfg, v):
         )
     if action == "detail":
         return dict(item=store.get(i))
+    if action == "target_names":
+        directory = next((d for d in store.directories() if d["id"] == i), None)
+        if not directory:
+            raise ValueError
+        return dict(names=await target_names(cfg, directory["targets"]))
     if action == "targets":
         try:
             return dict(items=await targets(cfg, v))
