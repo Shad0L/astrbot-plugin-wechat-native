@@ -309,7 +309,9 @@ async def test_panel(tmp_path, monkeypatch):
     call = profile_api(ctx, "attachments")
     assert (await call("overview", username="other"))[0] == 403
     assert not kv
-    assert (await call("overview"))[1]["directories"][0]["id"] == "inbox"
+    overview = (await call("overview"))[1]
+    assert overview["directories"][0]["id"] == "inbox"
+    assert "fallback" not in overview
     assert "reason" in (await call("dir_update", id="missing", name="wrong"))[1]
     assert (await call("dir_create", name="销售", visibility="public"))[1]["ok"]
     assert len((await call("overview"))[1]["directories"]) == 2
@@ -804,3 +806,20 @@ async def test_readable_pdf_quote_with_attachments(serve, tmp_path):
         assert UNIQUE in context_text(context)
     finally:
         await env.adapter.terminate()
+
+
+async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    storage = module("attachment_store")
+    cfg = module("config").NativeConfig.from_dict(
+        dict(server_url="http://localhost", account_id="a", token_file="t", enable_attachments=True)
+    )
+    data = tmp_path / "plugin_data"
+    monkeypatch.setattr(storage.StarTools, "get_data_dir", lambda name: data / name)
+    kv = KV()
+    store = await storage.library(kv, cfg, "new")
+    assert store.root.parent == data / storage.PLUGIN_ID / "attachments"
+    old = await storage.library(kv, replace(cfg, attachments_dir=str(tmp_path)), "existing")
+    reopened = await storage.library(kv, cfg, "existing")
+    assert (reopened.root, reopened.uid) == (old.root, old.uid)

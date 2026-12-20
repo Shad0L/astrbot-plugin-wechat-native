@@ -1305,3 +1305,31 @@ def test_attachment_selection_checks(page):
             expect(submit).to_have_count(0)
             assert page.evaluate("window.uploads") == before
         dlg.get_by_role("button", name="关闭").click()
+
+
+def test_attachment_directory_picker(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.evaluate("""() => {
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==='overview')return {ok:true,fallback:true,items:[],
+          directories:[{id:'inbox',name:'待整理',visibility:'admin_only',targets:[]}],
+          stats:{used:0,quota:1024,logical:0}};
+        const suffix=v.friends?'':'@chatroom';
+        return {ok:true,items:['甲','乙'].map(name=>({name,room:name+suffix,
+          rule:v.friends?'私聊':'仅 @ 回复'}))};
+      };
+    }""")
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    root.get_by_role("button", name="新建").click()
+    expect(root).not_to_contain_text("使用插件数据目录保存附件", timeout=500)
+    dlg = root.locator("dialog")
+    dlg.locator('[name="visibility"]').select_option("selected")
+    for action, label in [("查找群聊", "仅 @ 回复"), ("查找好友", "私聊")]:
+        dlg.get_by_role("button", name=action).click()
+        items = dlg.get_by_role("button").filter(has_text=label)
+        expect(items).to_have_count(2)
+        first, second = [item.bounding_box() for item in items.all()]
+        assert second["y"] > first["y"] + first["height"]

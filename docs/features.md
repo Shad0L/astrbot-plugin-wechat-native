@@ -83,7 +83,7 @@
 
 ## 微信附件库
 
-在[机器人配置](configuration.md#微信附件库)中开启 `enable_attachments`。请先确认[持久卷](deployment.md)位置。使用日常 Token 的 `read`、`media`、`send` 权限。发送时检查 Native 是否支持 `file` 及实际大小上限。
+在[机器人配置](configuration.md#微信附件库)中开启 `enable_attachments`。附件默认随 [AstrBot 数据](deployment.md)一起保存。使用日常 Token 的 `read`、`media`、`send` 权限。发送时检查 Native 是否支持 `file` 及实际大小上限。
 
 1. **保存**。AstrBot 管理员在私聊引用一个已上传的文件说“保存为产品说明书，客户索要手册时使用”。需要开启 `enable_media`。无引用时仅尝试识别近 5 分钟内唯一的本人文件。默认存进仅管理员可见的「待整理」。显式导入成功后，微信撤回不会删除副本。
 2. **授权**。Dashboard 管理员在「附件管理」新建目录，选择仅管理员、公开或仅指定会话。公开覆盖所有允许回复的私聊和群聊。将文件移入目标目录并保存。删除目录会把文件移回待整理。也可以直接在面板上传、下载、停用或替换原件。

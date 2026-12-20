@@ -11,7 +11,7 @@ from astrbot.api.web import file_response, json_response, request
 from pypdf import PdfReader
 
 from .attachment_store import BLOCKED, library
-from .config import DEFAULT_ATTACHMENT_ROOT, NativeConfig
+from .config import NativeConfig
 from .connection_probe import saved_robots
 from .group_panel import summary
 from .login_session import LoginError
@@ -164,7 +164,6 @@ async def handle(store, context, cfg, v):
             stats=st,
             blocked_extensions=sorted(BLOCKED),
             auto=cfg.attachment_auto_describe,
-            fallback=not cfg.attachments_dir and store.root.parent != DEFAULT_ATTACHMENT_ROOT,
         )
     if action == "detail":
         return dict(item=store.get(i))
@@ -233,7 +232,7 @@ async def endpoint(view, kind):
         try:
             store = await library(view.login_sessions.kv, cfg, robot["id"])
         except Exception:
-            raise LoginError("附件库不可用，请检查挂载位置、库标识及读写权限。", 409) from None
+            raise LoginError("附件库不可用，请检查存储目录、库标识及读写权限。", 409) from None
         if kind == "download":
             try:
                 item = store.get(v["attachment_id"])

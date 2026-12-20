@@ -30,7 +30,8 @@
   & .af-on {background:var(--accent-soft);color:var(--accent);border-color:var(--accent-border)}
   & .af-list, & aside, & .af-results {margin-top:10px;overflow:auto;max-height:75vh}
   & aside {margin:0}
-  & .af-results {max-height:180px}
+  & .af-results {display:grid;gap:6px;max-height:180px}
+  & .af-results>button {text-align:left}
   & dialog {width:min(520px,94vw);margin:auto;color:var(--ink);max-height:90vh;overflow:auto}
   & dialog::backdrop {background:#0f172a66}
   & details p {white-space:pre-line;color:var(--muted);font-size:12px}

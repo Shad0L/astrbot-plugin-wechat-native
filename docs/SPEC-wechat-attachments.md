@@ -2,13 +2,13 @@
 
 状态：已接入插件，待实机验收。参考 [讨论稿](attachment-research.md)、[评审与改进清单](attachment-review.md)、[交互样稿](attachment-preview.html)、[Issue #42](https://github.com/neozhu/astrbot-plugin-wechat-native/issues/42)、[agent-wechat v4.12.1 发布说明](https://github.com/thisnick/agent-wechat/releases/tag/v4.12.1)、[v4.12.1 OpenAPI](https://github.com/thisnick/agent-wechat/blob/v4.12.1/interfaces/http/openapi.json)、[群聊管理规格](SPEC-wechat-native-group-management.md) 与 [工具可见性规格](SPEC-wechat-tool-visibility.md)。
 
-本方案围绕「独立 Docker `attachments` 数据卷 + WeChat Native 面板『附件管理』页签 + 扁平 1 级目录（1 个目录 = 1 个权限区，三档可见范围）+ 聊天引用保存 / 按需检索 / 授权原件发送」构建完整闭环，让微信机器人从纯文字问答升级为可交付受控资料原件的私聊与群聊智能体。
+本方案围绕「AstrBot 插件数据目录 + WeChat Native 面板『附件管理』页签 + 扁平 1 级目录（1 个目录 = 1 个权限区，三档可见范围）+ 聊天引用保存 / 按需检索 / 授权原件发送」构建完整闭环，让微信机器人从纯文字问答升级为可交付受控资料原件的私聊与群聊智能体。
 
 ## 1. 范围、非目标与应用场景
 
 ### 首版范围（Phase 1）
 
-- **独立附件数据卷**：在 Docker Compose 的 `astrbot` 服务中新增 `wechat_native_attachments:/AstrBot/data/wechat-native-attachments` 卷，用于集中存放原件与附件索引；仅首次初始化且未配置路径、默认挂载不可用时，允许回退到 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"` 并持久化绑定库位置与 `library_id`（已有库挂载丢失、只读或标识不匹配时暂停附件操作并告警，绝不静默切换空库）。
+- **附件存储**：默认使用 AstrBot 插件数据目录下的 `attachments/`。首次初始化后绑定路径与 `library_id`，已有库缺失、只读或标识不匹配时暂停附件操作并告警。
 - **文件类型范围**：微信对话保存覆盖通用文件消息（`type=49, appMessageType=6`），允许常见文档、办公文件、文本、数据与压缩包格式，按后缀黑名单拦截可执行文件与脚本等高危类型。
 - **面板「附件管理」页签**：面向 Dashboard 管理员提供文件上传、下载、元数据编辑（草稿保存、扩展名只读、放宽可见范围前二次确认）、两段式自动元数据提取（默认仅本地规则提取；默认模型补全由 `attachment_auto_describe=False` 显式控制，私有目录不自动分析正文）、原地版本替换（递增 `file_revision`，保留 `attachment_id` 与所属目录权限）、扁平 1 级目录管理与三档可见范围（仅管理员 / 公开 / 仅指定会话）、容量配额展示与自动后台 GC/完整性维护（平时不占顶栏，仅异常时展示提示条）。
 - **聊天 LLM 工具**：管理员私聊支持引用保存、更新/替换与删除（**群聊内即使管理员发言也拒绝保存/替换/删除**）；已授权的私聊与群聊支持按需检索、目录导航与向当前会话发送原件（`kind="file"`）。
@@ -42,7 +42,7 @@
 
 | 模块 | 职责 | 边界约束 |
 | --- | --- | --- |
-| `attachment_store.py`（新增） | 物理卷解析、内容寻址 `blobs/` 流式原子读写、SHA-256 校验、引用计数 GC、`tmp/` 启动清理、配额控制、`library.sqlite3` 读写、中文检索打分与授权解析 | 绝不实例化或修改 [state.py](../state.py) 的 `StateStore` |
+| `attachment_store.py`（新增） | 存储路径解析、内容寻址 `blobs/` 流式原子读写、SHA-256 校验、引用计数 GC、`tmp/` 启动清理、配额控制、`library.sqlite3` 读写、中文检索打分与授权解析 | 绝不实例化或修改 [state.py](../state.py) 的 `StateStore` |
 | `attachment_tools.py`（新增） | 5 个 LLM 工具入口、权限与范围校验、渐进式目录视图构造、撤回/来源复核、冷却门控及 `action_intents`/`sends` 对接；私聊简短保存复用共享自动元数据识别服务 | 通过 `tool_support.context` 获取可信身份，发送任务使用 [adapter.py](../adapter.py) 的 `track_send_task` |
 | `attachment_panel.py`（新增） | 面板「附件管理」后端操作（目录 CRUD、流式上传暂存与提交、原地替换、下载、授权编辑器、共享自动元数据识别与隐私开关、异常触发式 GC/完整性修复） | 仅由 `ConnectionView` 在 Dashboard 管理员鉴权后调用；复用 [own_profile.py](../own_profile.py#L41-L63) 的 `context.llm_generate` 模式，零新增第三方依赖；不新建适配器或 `StateStore` |
 | [config.py](../config.py) | 仅展示附件库和自动识别两个开关，其他参数使用运行时默认值并兼容已有配置 | 保持安全默认（`enable_attachments=False`、`attachment_send_mode="explicit"`、`attachment_auto_describe=False`） |
@@ -52,20 +52,19 @@
 | [tool_policy.py](../tool_policy.py) | 按会话级稳定条件过滤 5 个附件工具的请求级可见性 | 保持只读、不访问 Native、不破坏 Prompt Cache 前缀 |
 | [main.py](../main.py) | 注册 5 个 `@filter.llm_tool` 工具与 3 个附件管理 Web API 路由 | 不向 `@filter.llm_tool` 传或叠 `permission_type` |
 | [connection_view.py](../connection_view.py) · `views/connection/` | 增加第 4 个页签「附件管理」及静态前端模块 `attachments.js`（与样式） | 复用现有管理员鉴权、`no-store` 响应头与机器人切换竞态防护 |
-| [deployment.md](deployment.md) | 推荐镜像升级对齐 `v4.12.1`，补充 `wechat_native_attachments` 卷挂载说明 | 保留现有 token 挂载与网络隔离 |
+| [deployment.md](deployment.md) | 推荐镜像升级对齐 `v4.12.1`，说明附件与 AstrBot 数据一同持久化 | 保留现有 token 挂载与网络隔离 |
 
 ## 3. Docker 数据卷与物理存储设计
 
 ### 3.1 Compose 挂载（对齐 Native v4.12.1）
 
-基于 [deployment.md](deployment.md#L78-L122)，在 `astrbot` 服务新增独立卷，并将 `agent-wechat` 推荐镜像对齐 `v4.12.1`：
+基于 [deployment.md](deployment.md#L78-L122)，复用 `astrbot_data` 卷，将 `agent-wechat` 推荐镜像对齐 `v4.12.1`：
 
 ```yaml
 services:
   astrbot:
     volumes:
       - astrbot_data:/AstrBot/data
-      - wechat_native_attachments:/AstrBot/data/wechat-native-attachments
       - /opt/agent-wechat-native/api-token:/run/secrets/wechat-api-token:ro
       - /opt/agent-wechat-native/admin-token:/run/secrets/wechat-admin-token:ro
 
@@ -74,12 +73,11 @@ services:
 
 volumes:
   astrbot_data:
-  wechat_native_attachments:
   agent_wechat_native_data:
   agent_wechat_native_scratch:
 ```
 
-`astrbot_data` 继续保存轻量配置、会话与消息回执；`wechat_native_attachments` 可单独扩容、独立备份或 bind-mount 到大容量磁盘。
+`astrbot_data` 同时保存配置、会话、消息回执和附件库。已绑定其他目录的实例仍使用原路径，升级时保留原挂载。
 
 ### 3.2 实例隔离、首次绑定与卷内布局
 
@@ -92,7 +90,7 @@ instance_key = hashlib.sha256(
 ```
 
 - **首次初始化 vs 重开已有库（Fail-Closed）**：
-  - **首次初始化**（Plugin KV 尚无该 `instance_key` 绑定记录）：若用户显式配置了 `attachments_dir`，则仅使用已存在的该路径（不可用直接报错）。实例空目录可初始化，已有库须先核验归属再绑定；若未自定义，优先检查默认挂载 `/AstrBot/data/wechat-native-attachments`，不可写时才回退至 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"`。初始化成功后生成 UUID `library_id` 写入 `library_meta`，并在 Plugin KV 中持久化绑定 `(resolved_path, library_id)`。
+  - **首次初始化**（Plugin KV 尚无该 `instance_key` 绑定记录）：若用户显式配置了 `attachments_dir`，则仅使用已存在的该路径（不可用直接报错）。实例空目录可初始化，已有库须先核验归属再绑定；若未自定义，使用 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"`。初始化成功后生成 UUID `library_id` 写入 `library_meta`，并在 Plugin KV 中持久化绑定 `(resolved_path, library_id)`。
   - **重开已有库**（Plugin KV 已存在绑定记录）：遇到路径不存在、卷变为只读、目录存在但缺失 `library.sqlite3`（如挂载丢失但宿主目录可写）、或 `library_meta.library_id` 与 Plugin KV 记录不一致时，**必须暂停所有附件读写操作并向面板与工具返回明确告警**，绝不静默回退至其他目录，也绝不在同路径下悄悄创建空库。
 
 卷内目录结构（严禁用用户文件名或中文目录名拼接磁盘路径）：
@@ -344,7 +342,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 
 ### 7.1 Web API 路由
 
-全部路由注册在 [main.py](../main.py)，后端统一通过 `ConnectionView._authorize_login()` 校验 Dashboard 管理员身份，按 `bot_id` 从已保存配置解析机器人与附件卷路径，响应附带 `Cache-Control: no-store`，绝不实例化适配器或 `StateStore`：
+全部路由注册在 [main.py](../main.py)，后端统一通过 `ConnectionView._authorize_login()` 校验 Dashboard 管理员身份，按 `bot_id` 从已保存配置解析机器人与附件库路径，响应附带 `Cache-Control: no-store`，绝不实例化适配器或 `StateStore`：
 
 | 方法与路径 | 前端桥接 | 职责 |
 | --- | --- | --- |
@@ -367,7 +365,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 | 配置键 | 类型与默认 | 范围与说明 |
 | --- | --- | --- |
 | `enable_attachments` | `bool`，`False` | 启用附件库保存、检索与发送工具 |
-| `attachments_dir` | `string`，`""` | 留空优先使用 `/AstrBot/data/wechat-native-attachments`；仅**首次初始化**且未自定义、默认路径不可用时回退至 `StarTools.get_data_dir(PLUGIN_ID) / "attachments"` 并绑定 `library_id`；已有库不可用或标识不匹配时暂停附件操作并告警 |
+| `attachments_dir` | `string`，`""` | 留空时新库使用插件数据目录下的 `attachments/`，已有库沿用绑定路径。自定义目录须已存在且可写 |
 | `attachment_max_mb` | `int`，`25` | 单文件上限（MiB），有效范围 `1–100`；运行时取其与 Native `capabilities` 上限的最小值 |
 | `attachment_quota_mb` | `int`，`1024` | 单机器人实例去重总配额（MiB），有效范围 `50–102400` |
 | `attachment_group_cooldown_seconds` | `int`，`300` | 群聊同附件默认冷却秒数，有效范围 `0–86400` |
@@ -399,4 +397,4 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 - **真实账号验收（单独记录，不与 mock 结果混同）**：
   - 管理员私聊保存 PDF、Office 与 ZIP 文件（含扫描版 PDF 引用保存），获授权的私聊与群聊取回原件并确认收件端文件名与字节完整；
   - 验证群聊保存请求（含管理员在群内发言）与未授权群取件均被拒绝；
-  - 验证 Docker 重启容器后独立 `attachments` 卷的数据、目录描述与授权规则完整保留。
+  - 验证 Docker 重启容器后插件数据目录中的附件、目录描述与授权规则完整保留。

@@ -1090,15 +1090,15 @@
       <button type="button" id="attachments-tab" aria-pressed="true">附件管理</button>
     </nav>
 
-    <section class="volume-bar" aria-label="附件卷与快捷操作">
+    <section class="volume-bar" aria-label="附件库与快捷操作">
       <div class="volume-meta">
         <div class="volume-head">
-          <span class="tag tag-muted">Docker 独立卷</span>
-          <strong class="mono" style="font-size:12.5px">wechat_native_attachments</strong>
+          <span class="tag tag-muted">附件库</span>
+          <strong class="mono" style="font-size:12.5px">attachments</strong>
           <span class="volume-path mono" id="volume-path"></span>
         </div>
         <div class="quota-row">
-          <progress id="quota-progress" class="quota-progress" max="100" value="0" aria-label="附件卷容量使用率"></progress>
+          <progress id="quota-progress" class="quota-progress" max="100" value="0" aria-label="附件库容量使用率"></progress>
           <span id="quota-text" class="mono"></span>
           <span id="dedup-text"></span>
           <span id="count-text"></span>
@@ -1113,7 +1113,7 @@
 
     <div id="offline-banner" class="inline-banner" hidden>
       <span id="offline-icon" aria-hidden="true"></span>
-      <span>当前模拟为<strong>微信离线</strong>状态：本地附件卷增删改查、目录维护与文件下载不受影响；指定会话选择器已降级为「已保存 ID + 手动输入」。</span>
+      <span>当前模拟为<strong>微信离线</strong>状态：本地附件库增删改查、目录维护与文件下载不受影响；指定会话选择器已降级为「已保存 ID + 手动输入」。</span>
     </div>
 
     <div id="workspace" class="workspace">
@@ -1941,7 +1941,7 @@
         $("online-label").textContent = state.wechatOnline ? "微信在线" : "微信离线";
         $("toggle-online").className = `status-pill ${state.wechatOnline ? "online" : "offline"}`;
         $("offline-banner").hidden = state.wechatOnline;
-        $("volume-path").textContent = `/AstrBot/data/wechat-native-attachments/${b.instanceHash}/`;
+        $("volume-path").textContent = `/AstrBot/data/plugin_data/astrbot_plugin_wechat_native/attachments/${b.instanceHash}/`;
 
         const st = calcVolumeStats();
         const pct = Math.min(100, (st.diskBytes / QUOTA_BYTES) * 100);
@@ -3179,7 +3179,7 @@
         state.selectedAttId = bot().attachments[0]?.id || "";
         state.draftAttId = "";
         state.draft = null;
-        showToast(`已切换至 ${state.botId} 的独立附件卷`);
+        showToast(`已切换至 ${state.botId} 的附件库`);
         renderAll();
       };
 
@@ -3189,7 +3189,7 @@
         renderAll();
       };
 
-      $("btn-refresh").onclick = () => { renderAll(); showToast("已刷新当前附件卷视图"); };
+      $("btn-refresh").onclick = () => { renderAll(); showToast("已刷新当前附件库视图"); };
       document.querySelectorAll("[data-other-tab]").forEach((btn) => {
         btn.onclick = () => showToast(`当前交互样稿仅演示「附件管理」页签（${btn.dataset.otherTab} 请在面板中查看）`);
       });

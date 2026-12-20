@@ -384,5 +384,5 @@ async def run(plugin, event, name, **v):
         return encode(out)
     except Exception:
         return encode(
-            result(name, "not_available", message="附件不可用，请核对文件、版本、权限与附件卷。")
+            result(name, "not_available", message="附件不可用，请核对文件、版本、权限与附件库。")
         )

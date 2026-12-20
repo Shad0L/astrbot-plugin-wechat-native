@@ -77,7 +77,6 @@ services:
 
     volumes:
       - astrbot_data:/AstrBot/data
-      - wechat_native_attachments:/AstrBot/data/wechat-native-attachments
       - /opt/agent-wechat-native/api-token:/run/secrets/wechat-api-token:ro
       - /opt/agent-wechat-native/admin-token:/run/secrets/wechat-admin-token:ro
 
@@ -118,12 +117,11 @@ services:
 
 volumes:
   astrbot_data:
-  wechat_native_attachments:
   agent_wechat_native_data:
   agent_wechat_native_scratch:
 ```
 
-`wechat_native_attachments` 保存[附件库](features.md#微信附件库)的索引、原件和授权。启用前确认该挂载可写。建议停机后同时备份该卷和含 Plugin KV 绑定的 AstrBot 数据卷。若面板报告附件库不可用，请核对挂载、权限和备份中的库标识，恢复原卷后刷新，避免新建空库或删除绑定。
+[附件库](features.md#微信附件库)默认保存在 `/AstrBot/data/plugin_data/astrbot_plugin_wechat_native/attachments/`，随 `astrbot_data` 一起持久化和备份，无需额外挂载。升级时，如果已有附件库绑定了其他目录，请保留原挂载，并同时备份原目录和 AstrBot 数据。
 
 `astrbot_data` 保存 AstrBot 配置、会话及插件回执，`agent_wechat_native_data` 保存 Native 账号和登录状态；
 升级时保留它们。不要用 `docker compose down -v` 删除登录数据。

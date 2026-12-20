@@ -14,7 +14,7 @@ from pathlib import Path
 from astrbot.api import logger
 from astrbot.api.star import StarTools
 
-from .config import DEFAULT_ATTACHMENT_ROOT, DEFAULT_ENABLE_ATTACHMENTS, PLUGIN_ID, NativeConfig
+from .config import DEFAULT_ENABLE_ATTACHMENTS, PLUGIN_ID, NativeConfig
 from .connection_probe import identity_hash, saved_robots
 
 SCHEMA = """
@@ -109,18 +109,14 @@ async def library(kv, cfg, bot):
         if cfg.attachments_dir:
             base = Path(cfg.attachments_dir)
             if not await asyncio.to_thread(base.is_dir):
-                raise ValueError("请先挂载配置的附件卷")
+                raise ValueError("配置的附件目录不存在")
         elif binding:
             base = Path(binding["path"])
-        elif await asyncio.to_thread(DEFAULT_ATTACHMENT_ROOT.is_dir) and os.access(
-            DEFAULT_ATTACHMENT_ROOT, os.W_OK
-        ):
-            base = DEFAULT_ATTACHMENT_ROOT
         else:
             base = StarTools.get_data_dir(PLUGIN_ID) / "attachments"
         base = base.resolve()
         if binding and binding["path"] != str(base):
-            raise ValueError("附件卷位置已改变")
+            raise ValueError("附件库位置已改变")
         store = AttachmentStore(base / key, cfg)
         uid = await asyncio.to_thread(store.open, binding, bot, cfg.account_id)
         if not binding:
@@ -140,7 +136,7 @@ async def maintain(plugin):
                 if stats["missing"]:
                     logger.warning("微信附件库有原件缺失，请检查附件管理页")
             except Exception:
-                logger.warning("微信附件库检查失败，请核对机器人配置和数据卷")
+                logger.warning("微信附件库检查失败，请核对机器人配置和存储目录")
         await asyncio.sleep(1800)
 
 
@@ -177,7 +173,7 @@ class AttachmentStore:
             fresh = not self.db.exists()
             if fresh:
                 if binding or (self.root.exists() and any(self.root.iterdir())):
-                    raise ValueError("附件库缺失，检查挂载")
+                    raise ValueError("附件库缺失，请检查存储目录")
                 self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
                 (self.root / "tmp").mkdir(mode=0o700)
                 (self.root / "blobs").mkdir(mode=0o700)

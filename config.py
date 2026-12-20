@@ -60,10 +60,8 @@ MAX_RECENT_GROUP_VOICES: int = 256
 DEFAULT_ENABLE_ATTACHMENTS: bool = False
 # 是否自动将非私有附件的文件名和内容片段交给默认模型生成描述。
 DEFAULT_ATTACHMENT_AUTO_DESCRIBE: bool = False
-# 留空时首次绑定优先使用下方挂载目录，否则使用指定的绝对路径。
+# 留空时新库使用插件数据目录，已有库沿用绑定路径。
 DEFAULT_ATTACHMENTS_DIR: str = ""
-# 首次绑定时自动检测的 Docker 挂载目录，不可用时回退到插件数据目录。
-DEFAULT_ATTACHMENT_ROOT: Path = Path("/AstrBot/data/wechat-native-attachments")
 # 单文件上限（MiB，1–100），聊天收发还受 Native 上限约束。
 DEFAULT_ATTACHMENT_MAX_MB: int = 25
 # 每个机器人总配额（MiB，50–102400），含去重原件和暂存预留。

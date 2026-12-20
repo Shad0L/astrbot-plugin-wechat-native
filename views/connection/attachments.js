@@ -93,7 +93,7 @@ export function createAttachments(bridge,select) {
       if(!res || revision!==seq)return;
       data=res;
       const st=data.stats;
-      notice.textContent=data.fallback?"使用插件数据目录保存附件。":"";
+      notice.textContent="";
       if(st.missing)notice.append(" 缺失或损坏 "+st.missing+" 份，请重新上传。");
       if(st.orphans)notice.append(" 孤立文件 "+st.orphans+" 份。",button("清理过期残片",()=>save("gc_check")));
       const progress=el("progress");
