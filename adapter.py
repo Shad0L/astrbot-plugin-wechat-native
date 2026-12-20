@@ -331,9 +331,7 @@ class WeChatNativeAdapter(Platform):
             return "red_packet" if self._check_timestamp(raw) else ignored("invalid_timestamp")
         is_direct_image = msg_type == 3
         is_direct_voice = msg_type == 34
-        is_direct_sticker = (
-            msg_type == 47 and cfg.enable_stickers and raw["threadId"].endswith("@chatroom")
-        )
+        is_direct_sticker = msg_type == 47 and cfg.enable_stickers
         # Native exposes a file's name only through its media asset, so a direct
         # file is only a candidate here; non-PDF files are dropped after that lookup.
         is_direct_file = msg_type == 49 and raw.get("appMessageType") == 6
@@ -377,6 +375,7 @@ class WeChatNativeAdapter(Platform):
                 return ignored("user_not_allowed")
             if cfg.enable_media and (
                 is_direct_image
+                or is_direct_sticker
                 or is_quoted_image
                 or is_direct_file
                 or is_quoted_pdf

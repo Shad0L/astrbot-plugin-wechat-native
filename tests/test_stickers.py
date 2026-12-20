@@ -337,6 +337,37 @@ async def test_direct_group_sticker_delivers_previews(
         await adapter.terminate()
 
 
+@pytest.mark.parametrize(
+    "options, delivered",
+    [
+        ({}, True),
+        ({"enable_private_reply": False}, False),
+        ({"allowed_users": ["other"]}, False),
+        ({"enable_stickers": False}, False),
+        ({"enable_media": False}, False),
+    ],
+)
+async def test_direct_private_sticker(serve, tmp_path, options, delivered):
+    from astrbot.api.message_components import At, Image
+
+    raw = message(type=47, body=None)
+    native, adapter = await setup(serve, tmp_path, raw, **options)
+    native.asset.update(source="message")
+    try:
+        await adapter.process_native_event(native_event(raw))
+        await asyncio.gather(*list(adapter._media_tasks))
+        if delivered:
+            event = adapter._event_queue.get_nowait()
+            assert event.get_extra("wechat_native_media_kind") == "sticker"
+            assert any(isinstance(part, Image) for part in event.get_messages())
+            assert not any(isinstance(part, At) for part in event.get_messages())
+        else:
+            assert not native.content_requests
+        assert adapter._event_queue.empty()
+    finally:
+        await adapter.terminate()
+
+
 @pytest.mark.parametrize("mode", ["all", "probability"])
 async def test_direct_group_sticker_polls_existing_pending_job_and_delivers(serve, tmp_path, mode):
     from astrbot.api.message_components import At, Image, Reply
