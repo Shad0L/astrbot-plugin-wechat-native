@@ -1219,11 +1219,11 @@
 
       const esc = (v) =>
         String(v ?? "")
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;")
-          .replaceAll("'", "&#39;");
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
 
       const sanitizeFilename = (raw) => {
         const cleaned = String(raw || "")
@@ -1912,12 +1912,13 @@
         dlg.classList.toggle("wide", wide);
         dlg.innerHTML = `
           <div class="dlg-head">
-            <h1 id="modal-title">${esc(title)}</h1>
+            <h1 id="modal-title"></h1>
             <button type="button" class="btn btn-ghost btn-icon" id="dlg-close" aria-label="关闭">${svg("close", 18)}</button>
           </div>
           <div class="dlg-body" id="dlg-body">${bodyHtml}</div>
           <div class="dlg-foot" id="dlg-foot">${footHtml}</div>
         `;
+        $("modal-title").textContent = title;
         $("dlg-close").onclick = () => dlg.close("cancel");
         if (!dlg.open) dlg.showModal();
       }
@@ -2163,11 +2164,11 @@
             <div class="form-row-2">
               <div class="field-group">
                 <label class="field-label" for="m-title">标题 <span class="hint-count" id="c-title">${draft.title.length}/80</span></label>
-                <input id="m-title" class="input" maxlength="80" required value="${esc(draft.title)}" />
+                <input id="m-title" class="input" maxlength="80" required />
               </div>
               <div class="field-group">
                 <label class="field-label" for="m-ver">版本标注 <span class="hint-count" id="c-ver">${draft.versionNote.length}/60</span></label>
-                <input id="m-ver" class="input" maxlength="60" value="${esc(draft.versionNote)}" placeholder="如 v2.4" />
+                <input id="m-ver" class="input" maxlength="60" placeholder="如 v2.4" />
               </div>
             </div>
 
@@ -2176,22 +2177,21 @@
                 <label for="m-when">适用场景（when_to_send）</label>
                 <button type="button" class="btn btn-sm btn-soft" id="btn-ai-draft" title="将文件名与预览片段发送给 AstrBot 默认对话模型生成草稿">${svg("edit", 12)}生成描述草稿</button>
               </div>
-              <textarea id="m-when" class="textarea" maxlength="300" placeholder="描述什么问题下适合发送">${esc(draft.whenToSend)}</textarea>
+              <textarea id="m-when" class="textarea" maxlength="300" placeholder="描述什么问题下适合发送"></textarea>
             </div>
 
             <div class="field-group">
               <label class="field-label" for="m-fname-stem">微信展示文件名（扩展名只读）</label>
               <div class="fname-stem-wrap">
-                <input id="m-fname-stem" class="input mono" maxlength="${Math.max(1, 120 - (att.ext ? att.ext.length + 1 : 0))}" value="${esc(draft.filenameStem)}" />
+                <input id="m-fname-stem" class="input mono" maxlength="${Math.max(1, 120 - (att.ext ? att.ext.length + 1 : 0))}" />
                 <span class="fname-ext mono" title="原件扩展名已锁定，防止伪装成可执行文件">.${esc(att.ext || "bin")}</span>
               </div>
-              <span class="field-hint" id="m-fname-preview">最终展示：${esc(sanitizeStem(draft.filenameStem, att.ext) || "未命名")}.${esc(att.ext || "bin")}</span>
+              <span class="field-hint" id="m-fname-preview"></span>
             </div>
 
             <div class="field-group">
               <label class="field-label" for="m-alias-input">别名 / 同义词 <span class="hint-count" id="c-alias">${draft.aliases.length}/${ALIAS_MAX_COUNT}</span></label>
               <div class="chips-box" id="alias-chips">
-                ${draft.aliases.map((al, i) => `<span class="chip">${esc(al)}<button type="button" data-rm-alias="${i}" aria-label="移除别名 ${esc(al)}">×</button></span>`).join("")}
                 <input id="m-alias-input" class="chips-input" placeholder="${draft.aliases.length >= ALIAS_MAX_COUNT ? "已达上限" : "回车添加（≤30 字）"}" ${draft.aliases.length >= ALIAS_MAX_COUNT ? "disabled" : ""} />
               </div>
               <span class="field-hint" id="m-alias-hint" hidden></span>
@@ -2199,7 +2199,7 @@
 
             <div class="field-group">
               <label class="field-label" for="m-summary">内容概览（summary）</label>
-              <textarea id="m-summary" class="textarea" maxlength="400">${esc(draft.summary)}</textarea>
+              <textarea id="m-summary" class="textarea" maxlength="400"></textarea>
             </div>
 
             <details class="fold" id="fold-audit" ${foldAuditOpen}>
@@ -2228,6 +2228,12 @@
             </div>
           </form>
         `;
+
+        $("m-title").value = draft.title;
+        $("m-ver").value = draft.versionNote;
+        $("m-when").value = draft.whenToSend;
+        $("m-fname-stem").value = draft.filenameStem;
+        $("m-summary").value = draft.summary;
 
         const syncDirtyUI = () => {
           const isDirty = isDraftDirty(att);
@@ -2291,20 +2297,32 @@
           draft.summary = $("m-summary").value;
           syncDirtyUI();
         });
-        $("m-fname-stem").addEventListener("input", () => {
-          draft.filenameStem = $("m-fname-stem").value;
+        const updateFilenamePreview = () => {
           const previewStem = sanitizeStem(draft.filenameStem, att.ext);
           $("m-fname-preview").textContent = `最终展示：${previewStem || "未命名"}.${att.ext || "bin"}`;
+        };
+        updateFilenamePreview();
+        $("m-fname-stem").addEventListener("input", () => {
+          draft.filenameStem = $("m-fname-stem").value;
+          updateFilenamePreview();
           syncDirtyUI();
         });
 
-        panel.querySelectorAll("[data-rm-alias]").forEach((btn) => {
+        const aliasInput = $("m-alias-input");
+        draft.aliases.forEach((alias, i) => {
+          const chip = document.createElement("span");
+          chip.className = "chip";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.setAttribute("aria-label", `移除别名 ${alias}`);
+          btn.textContent = "×";
           btn.onclick = () => {
-            draft.aliases.splice(Number(btn.dataset.rmAlias), 1);
+            draft.aliases.splice(i, 1);
             renderInspector();
           };
+          chip.append(alias, btn);
+          aliasInput.before(chip);
         });
-        const aliasInput = $("m-alias-input");
         if (aliasInput) {
           aliasInput.addEventListener("keydown", (e) => {
             if (e.key === "Enter" || e.key === ",") {
@@ -2434,10 +2452,11 @@
       // === Target Picker Helper (for Directory Modal only) ===
       function renderTargetPicker(targetList) {
         const b = bot();
+        const wrap = $("dm-targets-wrap");
         const savedOnly = targetList.filter(
           (tid) => !b.knownGroups.some((g) => g.id === tid) && !b.knownContacts.some((c) => c.id === tid)
         );
-        return `
+        wrap.innerHTML = `
           <div class="grant-section">
             <h4>指定群聊 ${state.wechatOnline ? `<span class="tag tag-muted">Native GET /groups</span>` : `<span class="tag tag-amber">离线 · 已降级</span>`}</h4>
             ${state.wechatOnline ? b.knownGroups.map((g) => `
@@ -2462,18 +2481,27 @@
                 </span>
               </label>
             `).join("") : `<p class="field-hint">微信离线，无法刷新联系人列表。</p>`}
-            ${(state.wechatOnline ? savedOnly : targetList).map((tid) => `
-              <label class="grant-check">
-                <input type="checkbox" data-dt="${esc(tid)}" checked />
-                <span class="mono" style="font-size:12px">${esc(tid)}</span>
-              </label>
-            `).join("")}
             <div style="display:flex;gap:6px;margin-top:4px">
               <input id="dt-manual" class="input mono" type="text" placeholder="手动添加群 ID（@chatroom）或私聊 wxid" />
               <button type="button" class="btn btn-sm" id="dt-manual-add">添加</button>
             </div>
           </div>
         `;
+        const manual = $("dt-manual").parentElement;
+        for (const id of state.wechatOnline ? savedOnly : targetList) {
+          const label = document.createElement("label");
+          label.className = "grant-check";
+          const input = document.createElement("input");
+          input.type = "checkbox";
+          input.dataset.dt = id;
+          input.checked = true;
+          const text = document.createElement("span");
+          text.className = "mono";
+          text.style.fontSize = "12px";
+          text.textContent = id;
+          label.append(input, text);
+          manual.before(label);
+        }
       }
 
       // === Modals ===
@@ -2801,11 +2829,11 @@
             <div id="dm-err" class="dlg-error" hidden></div>
             <div class="field-group">
               <label class="field-label" for="dm-name">目录名称（1–40 字，全局唯一）</label>
-              <input id="dm-name" class="input" maxlength="40" value="${esc(existing?.name || "")}" placeholder="如：培训资料、客户C项目" autofocus />
+              <input id="dm-name" class="input" maxlength="40" placeholder="如：培训资料、客户C项目" autofocus />
             </div>
             <div class="field-group">
               <label class="field-label" for="dm-desc">目录用途描述（辅助大模型导航）</label>
-              <textarea id="dm-desc" class="textarea" maxlength="200" placeholder="一句话说明本目录存放什么资料">${esc(existing?.description || "")}</textarea>
+              <textarea id="dm-desc" class="textarea" maxlength="200" placeholder="一句话说明本目录存放什么资料"></textarea>
             </div>
             <div class="field-group">
               <span class="field-label">可见权限（目录内全部文件统一生效）</span>
@@ -2824,9 +2852,7 @@
                 </label>
               </div>
             </div>
-            <div id="dm-targets-wrap" style="display:grid;gap:10px" ${vis === "selected" ? "" : "hidden"}>
-              ${renderTargetPicker(targets)}
-            </div>
+            <div id="dm-targets-wrap" style="display:grid;gap:10px" ${vis === "selected" ? "" : "hidden"}></div>
           `,
           `
             <button type="button" class="btn" id="dm-cancel">取消</button>
@@ -2834,7 +2860,11 @@
           `
         );
 
+        $("dm-name").value = existing?.name || "";
+        $("dm-desc").value = existing?.description || "";
+
         const bindTargets = () => {
+          renderTargetPicker(targets);
           $("dm-targets-wrap").querySelectorAll("[data-dt]").forEach((el) => {
             el.onchange = () => {
               const id = el.getAttribute("data-dt");
@@ -2853,7 +2883,6 @@
               }
               $("dm-err").hidden = true;
               if (!targets.includes(val)) targets.push(val);
-              $("dm-targets-wrap").innerHTML = renderTargetPicker(targets);
               bindTargets();
             };
           }
