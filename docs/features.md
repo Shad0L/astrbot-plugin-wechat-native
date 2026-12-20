@@ -28,6 +28,7 @@
 | 个人助理 | `wechat_get_recent_messages`、`wechat_search_messages` | 开启 `enable_history_tools`。前者回顾最近对话，后者按关键词查记录。需要读公众号正文再加 `wechat_read_article` |
 | AstrBot 管理员查通讯录、找群 | `wechat_list_contacts`、`wechat_get_contact_details`、`wechat_search_groups` | 查联系人开启 `enable_friend_requests`，找群开启 `enable_history_tools`。只查询时无需启用发送或通过好友申请的工具 |
 | AstrBot 管理员处理好友申请 | `wechat_list_friend_requests`、`wechat_accept_friend_request` | 开启 `enable_friend_requests`，通过申请还需管理 Token。只看待处理列表时选第一个即可 |
+| 资料发放与归档 | `wechat_search_attachments`、`wechat_send_attachment`；管理员私聊按需加 `wechat_save_attachment`、`wechat_update_attachment`、`wechat_delete_attachment` | 开启 `enable_attachments`；引用保存图片、文件、视频、语音等还需 `enable_media`。详见[微信附件库](#微信附件库) |
 
 管理员私聊也建议按任务选工具。例如，整理公众号文章并保存到微信收藏，只需给人格选 `wechat_read_article` 和 `wechat_save_favorite_note`，开启 `enable_history_tools`、`enable_wechat_actions` 并配置管理 Token。需要回读时再加 `wechat_get_favorite_note`。仅起草文案时，无需启用[发布朋友圈](#发布和删除朋友圈native-v430)或[修改账号资料](#微信账号管理native-v4100)的工具。
 
@@ -43,6 +44,7 @@
 | 活动群、报名群 | `wechat_group_note_stats`，需要发起接龙再加 `wechat_start_group_note` | 两者都要求真正 @机器人，即使在 `all` 模式下也一样。统计接龙无需开启历史查询 |
 | 兴趣群、朋友群 | `wechat_find_stickers`、`wechat_send_sticker`，按需加 `wechat_send_pat` | 表情需 `enable_stickers`。想分享已有歌曲页链接时，加 `wechat_send_music_card` 并开启 `enable_music_cards` |
 | 群管理 | 改群名选 `wechat_rename_group`，发公告选 `wechat_publish_group_announcement`，需要清空时再加 `wechat_clear_group_announcement` | 开启 `enable_wechat_actions`，配置 `wechat_action_admins` 和管理 Token。机器人账号还需具备相应的微信群权限 |
+| 群资料取件与归档 | `wechat_search_attachments`、`wechat_send_attachment`；仅 AstrBot 管理员需在群内归档时加 `wechat_save_attachment` | 开启 `enable_attachments`。群聊保存须真实 @机器人并引用原消息，且仅存入「待整理」（`inbox`），需 `enable_media`。详见[微信附件库](#微信附件库) |
 
 **群管理有三处容易误配。**
 
@@ -88,7 +90,7 @@
 1. **保存**。开启 `enable_media`，并在人格中勾选 `wechat_save_attachment`。只有 AstrBot 管理员能保存，微信的群主或群管理员身份不授予此权限。默认存进仅管理员可见的「待整理」。保存成功后，微信撤回不会删除副本。
    - **群聊**。长按本群需要归档的原消息，选择「引用」，通过微信的 @ 列表选中机器人，说“保存这张图片，命名为系统架构图”。群聊只能存到「待整理」，仍受群白名单和回复模式限制。
    - **私聊**。引用文件说“保存为产品说明书，客户索要手册时使用”。没有引用时，近 5 分钟内本人发送的图片和文件合计只能有一份。
-   - **现场视频**。引用视频说“保存这段现场视频，命名为华林项目考勤机异常”。优先请求原画，只有普通版本可用时可保存普通版本。支持 MP4、MOV，保留下载到的字节。视频、语音和聊天记录都必须引用，不能通过“保存刚才那条”猜测来源。
+   - **现场视频**。引用视频说“保存这段现场视频，命名为华林项目考勤机异常”。优先请求原画，原画超限或转存失败时自动回退普通版本。支持 MP4、MOV，保留下载到的字节。视频、语音和聊天记录都必须引用，不能通过“保存刚才那条”猜测来源。
    - **语音留言**。引用语音说“保存这段语音，命名为客户口头确认”。插件复用 Native 解码后的 WAV（不保存原始 SILK），在后台支持直接播放或下载。
    - **历史对话**。引用文字消息，或把多条消息合并转发后引用该记录，说“保存这份对话，命名为华林项目需求确认”。后台按发言顺序显示 Native 提供的文字、发言人和时间。合并记录只存结构化 JSON，内嵌媒体保留类型标记，不下载其中的原件。截断记录请分段转发。表情包不支持归档。
    - **图片质量**。按 Native 可用版本保存，可能是压缩图或预览图。需要保留原始字节时，请用文件方式发送后引用保存。
@@ -96,7 +98,7 @@
 3. **取件**。在获授权的聊天中说“找一下产品说明书，发我最新版”。群聊仍受白名单与群唤醒规则限制。检索候选按请求人和会话保留 10 分钟，过期或版本变化要重新检索确认。每条触发消息最多发送一份。Native 受理不代表微信已经送达，结果未知时请核对原回执，勿直接重发。
 4. **维护**。管理员私聊可引用新版要求替换，也可更新用途或删除附件。群内不能更新、替换或删除附件。
 
-在「附件管理」按类型筛选，打开详情可查看图片、播放视频、播放语音或阅读对话。预览按需分块加载，视频和语音加载完成后由浏览器解码，不支持的格式请下载。展开「原件校验与发送统计」可核对来源、保存人和视频版本。旧附件没有的来源字段不会补造。
+在「附件管理」按类型筛选，打开详情可查看图片、播放视频、播放语音或阅读对话。预览按需分块加载，视频和语音加载完成后由浏览器解码，超过 25 MiB 的视频在线播放前会先提示下载或确认加载，不支持的格式请下载。展开「原件校验与发送统计」可核对来源、保存人和视频版本。旧附件没有的来源字段不会补造。
 
 单附件默认上限 100 MiB，实际发送仍受 Native 限制。聊天记录按标题、别名、用途等元数据检索，分享目录前请核对内容和授权范围。取件会发送文件，视频不会自动交给模型分析。
 

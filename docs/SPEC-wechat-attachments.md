@@ -9,8 +9,8 @@
 ### 首版范围（Phase 1）
 
 - **附件存储**：默认使用 AstrBot 插件数据目录下的 `attachments/`。首次初始化后绑定路径与 `library_id`，已有库缺失、只读或标识不匹配时暂停附件操作并告警。
-- **文件类型范围**：微信对话保存覆盖通用文件消息（`type=49, appMessageType=6`），允许常见文档、办公文件、文本、数据与压缩包格式，按后缀黑名单拦截可执行文件与脚本等高危类型。
-- **面板「附件管理」页签**：面向 Dashboard 管理员提供文件上传、下载、元数据编辑（草稿保存、扩展名只读、放宽可见范围前二次确认）、两段式自动元数据提取（默认仅本地规则提取；默认模型补全由 `attachment_auto_describe=False` 显式控制，私有目录不自动分析正文）、原地版本替换（递增 `file_revision`，保留 `attachment_id` 与所属目录权限）、扁平 1 级目录管理与三档可见范围（仅管理员 / 公开 / 仅指定会话）、容量配额展示与自动后台 GC/完整性维护（平时不占顶栏，仅异常时展示提示条）。
+- **文件类型范围**：微信对话保存覆盖通用文件消息（`type=49, appMessageType=6`）、图片（`type=3`）、原生视频（`type=43`，MP4/MOV）、语音（`type=34`，Native 解码 WAV）、文字（`type=1`）及合并转发聊天记录（`49/19`、`49/40`，结构化 JSON 归档），按后缀黑名单拦截可执行文件与脚本等高危类型。
+- **面板「附件管理」页签**：面向 Dashboard 管理员提供文件上传、下载、元数据编辑（草稿保存、扩展名只读、放宽可见范围前二次确认）、两段式自动元数据提取（默认仅本地规则提取；默认模型补全由 `attachment_auto_describe=False` 显式控制，私有目录不自动分析正文）、原地版本替换（递增 `file_revision`，保留 `attachment_id` 与所属目录权限）、扁平 1 级目录管理与三档可见范围（仅管理员 / 公开 / 仅指定会话）、类型筛选（文档 / 图片 / 视频 / 语音 / 聊天记录 / 其他）、图片/视频/语音/对话记录鉴权分块在线预览（视频超过 25 MiB 先提示下载或确认加载）、审计区按需解析来源名称、容量配额展示与自动后台 GC/完整性维护（平时不占顶栏，仅异常时展示提示条）。
 - **聊天 LLM 工具**：管理员私聊支持引用保存、更新/替换与删除，群聊仅允许 AstrBot 管理员真实 @机器人并引用受支持的原消息保存到「待整理」；已授权的私聊与群聊支持按需检索、目录导航与向当前会话发送原件（`kind="file"`）。
 - **发送策略与风控**：采用机器人级全局配置 `attachment_send_mode`（默认 `explicit`，仅用户明确索取时发送；可选 `proactive` 允许命中场景主动附送）与 `attachment_group_cooldown_seconds`（默认 `300` 秒），单条触发消息最多发送 1 个附件，不在单文件或目录上重复配置。
 
@@ -46,8 +46,8 @@
 | `attachment_tools.py`（新增） | 5 个 LLM 工具入口、权限与范围校验、渐进式目录视图构造、撤回/来源复核、冷却门控及 `action_intents`/`sends` 对接；私聊简短保存复用共享自动元数据识别服务 | 通过 `tool_support.context` 获取可信身份，发送任务使用 [adapter.py](../adapter.py) 的 `track_send_task` |
 | `attachment_panel.py`（新增） | 面板「附件管理」后端操作（目录 CRUD、流式上传暂存与提交、原地替换、下载、授权编辑器、共享自动元数据识别与隐私开关、异常触发式 GC/完整性修复） | 仅由 `ConnectionView` 在 Dashboard 管理员鉴权后调用；复用 [own_profile.py](../own_profile.py#L41-L63) 的 `context.llm_generate` 模式，零新增第三方依赖；不新建适配器或 `StateStore` |
 | [config.py](../config.py) | 仅展示附件库和自动识别两个开关，其他参数使用运行时默认值并兼容已有配置 | 保持安全默认（`enable_attachments=False`、`attachment_send_mode="explicit"`、`attachment_auto_describe=False`） |
-| [native_client.py](../native_client.py) | 抽出通用流式 `fetch_file` 与泛化流式 `send_file`，先查 `GET /capabilities` 校核 `file` 能力与大小上限 | 沿用超时、大小校验、SHA-256 校验、重定向与代理防护 |
-| [event.py](../event.py) | 引用非 PDF 文件时保留清洗后的 `[文件] <文件名>`，避免被改写为“不支持此引用消息的内容” | 保持现有引用、撤回与消息转换契约 |
+| [native_client.py](../native_client.py) | 抽出通用流式 `fetch_file(..., video=False)`（视频支持 `original → normal` 回退、MP4/MOV 校验与视频超时）与泛化流式 `send_file`，先查 `GET /capabilities` 校核 `file` 能力与大小上限；`fetch_voice(..., max_bytes=...)` 支持 `remote` 远端转存状态 | 沿用超时、大小校验、SHA-256 校验、重定向与代理防护 |
+| [event.py](../event.py) | 开启附件时保留引用文件清洗名 `[文件] <文件名>` 及 `[视频]`（`type=43`）、`[语音]`（`type=34`）、`[聊天记录]`（`49/19`、`49/40`）占位，避免被改写为“不支持此引用消息的内容” | 保持现有引用、撤回与消息转换契约 |
 | [adapter.py](../adapter.py) | 开启附件时对引用扫描版/加密/超文本限制 PDF 降级放行；在 `_send_chain` 接入通用文件发送路径 | 复用 `_send_lock`、`loop_guard.gate`、撤回检查与回执状态转换 |
 | [tool_policy.py](../tool_policy.py) | 按会话级稳定条件过滤 5 个附件工具的请求级可见性 | 保持只读、不访问 Native、不破坏 Prompt Cache 前缀 |
 | [main.py](../main.py) | 注册 5 个 `@filter.llm_tool` 工具与 3 个附件管理 Web API 路由 | 不向 `@filter.llm_tool` 传或叠 `permission_type` |
@@ -336,10 +336,10 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 
 ### 6.2 现有代码必改衔接点
 
-1. **非 PDF 文件引用名透传**（[event.py](../event.py#L332-L341)）：Native 对文件引用返回 `state="unsupported"` 并将文件名放在 `quote["embeddedText"]`。需在 `quote.type == 49 and quote.appMessageType == 6` 且未撤回时展示清洗后的 `[文件] <文件名>`，否则模型看不到被引用文件名。
+1. **非 PDF 文件与归档媒体引用占位透传**（[event.py](../event.py#L332-L355)）：Native 对文件、原生视频和合并转发记录引用返回 `state="unsupported"`。开启 `enable_attachments=True` 且未撤回时，需展示清洗后的 `[文件] <文件名>`（`49/6`）、`[视频]`（`type=43`）、`[语音]`（`type=34`）与 `[聊天记录]`（`49/19`、`49/40`），否则模型看不到真实引用类型或文件名。
 2. **扫描版/加密/大 PDF 降级放行**（[adapter.py](../adapter.py#L345-L351)、[adapter.py](../adapter.py#L946-L971)、[native_client.py](../native_client.py#L403-L438)）：开启 `enable_attachments=True` 时，引用 PDF 若在文本提取阶段失败（`empty_pdf_text`、`encrypted_pdf` 或超过文本提取阈值但未超 `attachment_max_mb`），应降级为可交付的普通事件并附提示（如 `[PDF 文件] xxx.pdf（暂无法提取文字，可按原件保存）`），确保仍可保存原件。
 3. **上传占位与群直发索引**（[adapter.py](../adapter.py#L1298-L1341)、[adapter.py](../adapter.py#L1388-L1395)）：确认 `state.accept` 已记录群直发文件 ID 供 `find_quoted_message` 解析；遇 `appMessageType in (74, 131)` 时提示等待上传完成。
-4. **通用流式文件收发**（[native_client.py](../native_client.py#L2250-L2398)、[native_client.py](../native_client.py#L2885-L2897)、[native_client.py](../native_client.py#L2979-L3123)）：从 `fetch_pdf` 抽出通用流式 `fetch_file(message_id, dest_path, *, max_bytes, guard=None)`；将 `send_favorite_attachment` 泛化为 `send_file`，发送前查 `capabilities` 校核 `file` 能力与大小上限，支持从本地 `blob` 流式上传 multipart。
+4. **通用流式文件与媒体收发**（[native_client.py](../native_client.py#L775-L814)、[native_client.py](../native_client.py#L2395-L2490)、[native_client.py](../native_client.py#L2579-L2655)）：从 `fetch_pdf` 抽出通用流式 `fetch_file(message_id, dest_path, *, max_bytes, guard=None, video=False)`（`video=True` 时按 `original → normal` 回退，排除撤回与 `401/403`；转存与下载复用 `video_send_timeout`；MP4 品牌放行 `hvc1`/`hev1`/`3gp4`/`3gp5`）；`fetch_voice(..., max_bytes=...)` 增加字节上限参数并支持 `remote` 转存状态；将 `send_favorite_attachment` 泛化为 `send_file`，发送前查 `capabilities` 校核 `file` 能力与大小上限，支持从本地 `blob` 流式上传 multipart。
 5. **文件名、高危后缀与有界预览校验**：编辑展示文件名时**仅允许修改主体（stem），扩展名保持只读**；后端保存与发送前均核对最终文件名与原件 `ext` 一致、长度 ≤120 字符、已剥离控制字符与路径分隔符，且不在高危可执行/脚本黑名单内（`.exe`、`.msi`、`.bat`、`.cmd`、`.com`、`.scr`、`.pif`、`.ps1`、`.vbs`、`.vbe`、`.js`、`.jse`、`.wsf`、`.sh`、`.dll`、`.apk`、`.dmg`、`.pkg`、`.app`、`.lnk`、`.hta`、`.reg`、`.py`、`.jar`、`.cpl`、`.chm`）；绝不执行任何附件，内容预览严格限定在第 4.6 节的安全有界提取范围内（`pypdf` + 标准库 `zipfile`/XML，带防 ZIP 炸弹字节上限且禁用 XML 外部实体）。
 
 ## 7. 面板「附件管理」页签设计
@@ -352,13 +352,13 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 
 | 方法与路径 | 前端桥接 | 职责 |
 | --- | --- | --- |
-| `POST /{PLUGIN_ID}/connection/attachments` | `bridge.apiPost("connection/attachments", body)` | JSON 动作：`overview`、`list`、`detail`、`dir_create`、`dir_update`、`dir_delete`、`commit_upload`、`update`、`replace_file`、`delete`、`ai_draft`、`targets`、`gc_check`（目录可见范围与指定会话清单在 `dir_create` / `dir_update` 中统一维护，无单文件 `set_grants` 接口） |
+| `POST /{PLUGIN_ID}/connection/attachments` | `bridge.apiPost("connection/attachments", body)` | JSON 动作：`overview`、`list`、`detail`、`dir_create`、`dir_update`、`dir_delete`、`commit_upload`、`update`、`replace_file`、`delete`、`discard`、`ai_draft`、`targets`、`target_names`、`source_names`、`preview`、`gc_check`（目录可见范围与指定会话清单在 `dir_create` / `dir_update` 中统一维护，无单文件 `set_grants` 接口） |
 | `POST /{PLUGIN_ID}/connection/attachments/upload/{bot_id}` | `bridge.upload("connection/attachments/upload/" + bot_id, file)` | 通过 `request.files()` + `PluginUploadFile.save(..., max_bytes=...)` 流式写入 `tmp/`，校验后缀/大小/剩余配额（含暂存预留）/SHA-256；仅运行 Stage 1 本地规则提取，确定目录后由 `ai_draft` 核验目录及自动识别配置，私有目录仅限手动生成，返回短期 `upload_id`、原件摘要与预填元数据草稿，供 `commit_upload` 或 `replace_file` 原子提交复核 |
 | `GET /{PLUGIN_ID}/connection/attachments/download` | `bridge.download("connection/attachments/download", {bot_id, attachment_id}, filename)` | 校验管理员与归属后使用 `file_response` 流式返回，响应头强制 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff` |
 
 ### 7.2 界面布局与交互
 
-- **桌面端**：左侧扁平 1 级目录列表（固定「全部附件」「待整理」及用户目录，直接显示 `私有 / 公开 / 指定` 状态与文件数）+ 中部工作区（配额进度条、去重节省空间、「上传文件」按钮、来源/状态/关键词筛选、附件列表；不常驻「空间自检 / GC」按钮，仅在后台自检异常时显示顶部提示条并关联 `gc_check` 修复）+ 右侧单页详情面板（**无子页签**）：顶部为标题/ID/启用开关与替换、下载、删除按钮；正文直接合并展示全部可编辑字段——「所属目录」下拉框与**只读权限说明**（附「编辑目录权限」快捷入口）、标题、版本标注、适用场景（附 `生成描述草稿`）、展示文件名（**主体可改、扩展名只读**）、别名（限 8 项×30 字）与内容概览，底部提供 `放弃修改` 与 `保存修改`。**详情页所有编辑（含所属目录）均为草稿态，点击「保存修改」前不生效且不丢失其他未保存字段**；切换目录若扩大或改变可见对象，弹出旧/新权限对比确认框。仅只读的「原件校验与发送统计」（`file_revision`、来源方式、保存时间、最近替换时间、最近发送时间与发送次数，不含聊天正文）使用 `<details>` 折叠区。
+- **桌面端**：左侧扁平 1 级目录列表（固定「全部附件」「待整理」及用户目录，直接显示 `私有 / 公开 / 指定` 状态与文件数）+ 中部工作区（配额进度条、去重节省空间、「上传文件」按钮、类型/来源/状态/关键词筛选（类型含文档、图片、视频、语音、聊天记录、其他）、附件列表；不常驻「空间自检 / GC」按钮，仅在后台自检异常时显示顶部提示条并关联 `gc_check` 修复）+ 右侧单页详情面板（**无子页签**）：顶部为标题/ID/启用开关与替换、下载、删除按钮；支持预览的类型提供 `查看图片 / 播放视频 / 播放语音 / 查看对话` 按钮（走 768 KiB 分块 Base64 JSON 预览，视频超过 25 MiB 先提示下载或确认加载）；正文直接合并展示全部可编辑字段——「所属目录」下拉框与**只读权限说明**（附「编辑目录权限」快捷入口）、标题、版本标注、适用场景（附 `生成描述草稿`）、展示文件名（**主体可改、扩展名只读**）、别名（限 8 项×30 字）与内容概览，底部提供 `放弃修改` 与 `保存修改`。**详情页所有编辑（含所属目录）均为草稿态，点击「保存修改」前不生效且不丢失其他未保存字段**；切换目录若扩大或改变可见对象，弹出旧/新权限对比确认框。仅只读的「原件校验与发送统计」（`file_revision`、来源方式、微信保存的 `source_sender`/`source_time`/`source_server_id`/`created_by`、视频 `media_variant`、保存时间、最近替换时间、最近发送时间与发送次数，展开时按需调用 `source_names` 解析当前名称，不含聊天正文）使用 `<details>` 折叠区。
 - **极简 2 步上传与安全替换**：上传弹窗与替换弹窗**共用同一文件校验**（高危后缀、单文件上限、含暂存预留的剩余配额，每次重新选择先清空旧候选并禁用提交按钮，校验全部通过后再启用）。上传弹窗内「用默认模型自动识别标题与用途」开关遵循 `attachment_auto_describe`（默认**关闭**，并提前说明目标模型与预览数据范围）；选择文件后自动运行 Stage 1 本地提取，点击「生成描述草稿」或开启开关后再补全元数据；若已调用过模型后取消勾选，界面如实提示不可撤销既有外发。上传表单与详情编辑保持同一平铺布局，全部可编辑字段直接展示。
 - **窄屏**：先列表后详情，支持返回原筛选位置（与 [group-preview.html](group-preview.html) / 现有群聊管理页一致）。
 - **授权选择器**：复用 Native 群目录（展示只读回复规则提示，如“白名单外”）与联系人目录；微信离线时，附件库本地增删改查仍可正常使用，授权选择器降级为展示已保存 ID 并支持手动输入。
@@ -372,7 +372,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 | --- | --- | --- |
 | `enable_attachments` | `bool`，`False` | 启用附件库保存、检索与发送工具 |
 | `attachments_dir` | `string`，`""` | 留空时新库使用插件数据目录下的 `attachments/`，已有库沿用绑定路径。自定义目录须已存在且可写 |
-|  `attachment_max_mb` | `int`，`100` | 单文件上限（MiB），有效范围 `1–100`。发送时取其与 Native `capabilities` 上限的最小值 |
+| `attachment_max_mb` | `int`，`100` | 单文件上限（MiB），有效范围 `1–100`。发送时取其与 Native `capabilities` 上限的最小值 |
 | `attachment_quota_mb` | `int`，`1024` | 单机器人实例去重总配额（MiB），有效范围 `50–102400` |
 | `attachment_group_cooldown_seconds` | `int`，`300` | 群聊同附件默认冷却秒数，有效范围 `0–86400` |
 | `attachment_send_mode` | `string`，`"explicit"` | 全局发送模式：`"explicit"`（仅用户明确索取时发送，由模型判断意图）或 `"proactive"`（允许命中场景主动附送） |
@@ -397,10 +397,11 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
   - 发送前复核与意图边界（S1 / S4）：`POST /uploads` 期间撤销群授权、移回待整理、停用、删除、原地替换递增 `file_revision`、或撤回消息均中止 `POST /sends`；提交响应丢失仅查原幂等键保留 `needs_review`；候选缓存按 `(account, thread, sender)` 隔离（群内他人插话/候选过期不串发）；同一消息并发两次发送仅成功一份；`explicit` 四类对话示例核验。
   - 群回复模式：完整覆盖 `mention`、`all`、`probability`、`disabled` 与 `allowed_groups` 组合（含真实 `@` 与唤醒态检查）。
   - 检索字节预算（S5）：大量中文目录、长描述与转义字符下完整 UTF-8 JSON ≤ 16 KiB，关键词命中优先保留，小库（≤12 份且未指定 `limit`）全部返回且不超字节预算，无未授权目录/数量泄露。
-  - 管线与风控：非 PDF 引用展示文件名、扫描版/加密 PDF 降级放行、`FILE_UPLOAD_NOTICE_APP_TYPES` 提示、`capabilities` 不足/超限拒绝、群聊冷却生效。
-  - 面板与前端（U1–U8）：未认证/非管理员拒绝、`Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`、流式上传超限拒绝与残片清理、跨机器人请求拒绝、Playwright 覆盖草稿保存与放宽权限确认（U1）、展示文件名扩展名只读（U2）、替换与上传共用大小/配额校验及非法重选清空旧候选（U3 / U4）、小库 8/9/12/13 份与显式 `limit` 行为（U5）、自动识别默认关闭与外发提示诚实性（U6）、群回复模式模拟（U7）、别名 8 项×30 字及保留清空（U8）、机器人切换乱序响应与窄屏返回。
+  - 管线与风控：非 PDF 引用展示文件名、`[视频]`/`[语音]`/`[聊天记录]` 占位渲染、扫描版/加密 PDF 降级放行、`FILE_UPLOAD_NOTICE_APP_TYPES` 提示、`capabilities` 不足/超限拒绝、群聊冷却生效；原生视频 `original → normal` 回退（撤回不回退）及 `hvc1` 容器校验；原生语音 WAV 归档、`remote` 转存与无引用拒绝。
+  - 面板与前端（U1–U8）：未认证/非管理员拒绝、`Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`、流式上传超限拒绝与残片清理、跨机器人请求拒绝、Playwright 覆盖草稿保存与放宽权限确认（U1）、展示文件名扩展名只读（U2）、替换与上传共用大小/配额校验及非法重选清空旧候选（U3 / U4）、小库 8/9/12/13 份与显式 `limit` 行为（U5）、自动识别默认关闭与外发提示诚实性（U6）、群回复模式模拟（U7）、别名 8 项×30 字及保留清空（U8）、视频/语音/对话记录在线预览与 `>25 MiB` 视频提示、机器人切换乱序响应与窄屏返回。
   - 自动元数据识别与引用 PDF 边界（S2）：Stage 1 文件名清洗与版本号正则提取、有界 `PDF`/`TXT`/`MD`/`CSV`/`DOCX`/`PPTX`/`XLSX`/`ZIP` 抽样与 ZIP 炸弹/损坏包拒绝、`attachment_auto_describe=False` 时面板上传/聊天保存/替换三条路径元数据服务零 LLM 调用、`admin_only` 目录默认跳过自动分析、模型超时/异常静默回退至 Stage 1、文档内 Prompt 注入隔离及不改动授权/目录；**单独验证引用 PDF 时既有 `extract_pdf_text` 是否仍向主对话模型注入正文并如实写入用户文档**。
 - **真实账号验收（单独记录，不与 mock 结果混同）**：
   - 管理员私聊保存 PDF、Office 与 ZIP 文件（含扫描版 PDF 引用保存），获授权的私聊与群聊取回原件并确认收件端文件名与字节完整；
-  - 验证管理员在群内真实 @机器人并引用图片或文件可保存到 inbox，普通成员、缺少引用或真实 @ 的群聊保存请求与未授权群取件均被拒绝；
+  - 管理员引用原生视频（含 iOS 原画/HEVC）与语音留言完成归档，并在后台面板验证筛选、在线播放（含大视频下载引导）与原件下载；
+  - 验证管理员在群内真实 @机器人并引用图片、文件、视频、语音、文字或合并转发记录可保存到 inbox，普通成员、缺少引用或真实 @ 的群聊保存请求与未授权群取件均被拒绝；
   - 验证 Docker 重启容器后插件数据目录中的附件、目录描述与授权规则完整保留。

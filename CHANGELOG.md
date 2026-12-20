@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.20 — 2026-12-20
+
+- Add the [WeChat Attachment Library](docs/features.md#微信附件库) (`enable_attachments`, disabled by default; `attachment_auto_describe`, disabled by default) with content-addressed deduplicated storage under the plugin data directory, fail-closed library binding, a 100 MiB default per-attachment limit (10 MiB for WeChat images, 25 MiB for voice), and a 1 GiB per-robot quota. (#42)
+- Add an Attachments tab to the Dashboard with flat single-level directory permissions (`admin_only`, `public`, or `selected` chats with target lookup), draft metadata editing, read-only filename extensions, in-place replacement with revision tracking, category filtering, chunked inline preview for images, videos (with a confirmation prompt above 25 MiB), voice audio and chat archives, lazy source-name lookup in audit details, and anomaly-triggered cleanup notices.
+- Add five session-scoped attachment tools (`wechat_search_attachments`, `wechat_send_attachment`, `wechat_save_attachment`, `wechat_update_attachment`, `wechat_delete_attachment`). AstrBot administrators can quote and archive files, images, native videos (falling back from original to normal quality when unavailable or oversized), decoded WAV voice messages, text messages and merged chat history in private chats or in groups with a real `@` mention (saved to `inbox` only). Authorized private and group chats can search and receive files under directory grants, group reply rules, cooldowns, and two-stage pre-send checks.
+- Fix #40. Render group preview dialog text safely without interpreting DOM text as HTML.
+
 ## 0.4.19 — 2026-12-19
 
 - Add [Group Management](docs/features.md#面板群聊管理) to the Dashboard. Administrators can search saved groups, sync group details and members, and see how the bot’s reply mode and allowlist apply to each group.
