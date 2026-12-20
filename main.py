@@ -575,7 +575,7 @@ class WeChatNativePlugin(Star):
         )
         for suffix, handler, method in (
             ("", view.attachments, "POST"),
-            ("/upload", view.attachment_upload, "POST"),
+            ("/upload/<bot_id>", view.attachment_upload, "POST"),
             ("/download", view.attachment_download, "GET"),
         ):
             context.register_web_api(

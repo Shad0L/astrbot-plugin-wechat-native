@@ -33,6 +33,8 @@
   & .af-results {display:grid;gap:6px;max-height:180px}
   & .af-results>button {text-align:left}
   & dialog {width:min(520px,94vw);margin:auto;color:var(--ink);max-height:90vh;overflow:auto}
+  & dialog h3 {flex:1;min-width:0}
+  & button.af-close {display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;color:var(--muted)}
   & dialog::backdrop {background:#0f172a66}
   & details p {white-space:pre-line;color:var(--muted);font-size:12px}
   & summary {cursor:pointer}

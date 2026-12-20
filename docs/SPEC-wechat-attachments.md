@@ -347,7 +347,7 @@ Python 标准库内置 SQLite FTS5 的默认 `unicode61` 分词器不对中文�
 | 方法与路径 | 前端桥接 | 职责 |
 | --- | --- | --- |
 | `POST /{PLUGIN_ID}/connection/attachments` | `bridge.apiPost("connection/attachments", body)` | JSON 动作：`overview`、`list`、`detail`、`dir_create`、`dir_update`、`dir_delete`、`commit_upload`、`update`、`replace_file`、`delete`、`ai_draft`、`targets`、`gc_check`（目录可见范围与指定会话清单在 `dir_create` / `dir_update` 中统一维护，无单文件 `set_grants` 接口） |
-| `POST /{PLUGIN_ID}/connection/attachments/upload` | `bridge.upload("connection/attachments/upload?bot_id=...", file)` | 通过 `request.files()` + `PluginUploadFile.save(..., max_bytes=...)` 流式写入 `tmp/`，校验后缀/大小/剩余配额（含暂存预留）/SHA-256；仅运行 Stage 1 本地规则提取，确定目录后由 `ai_draft` 核验目录及自动识别配置，私有目录仅限手动生成，返回短期 `upload_id`、原件摘要与预填元数据草稿，供 `commit_upload` 或 `replace_file` 原子提交复核 |
+| `POST /{PLUGIN_ID}/connection/attachments/upload/{bot_id}` | `bridge.upload("connection/attachments/upload/" + bot_id, file)` | 通过 `request.files()` + `PluginUploadFile.save(..., max_bytes=...)` 流式写入 `tmp/`，校验后缀/大小/剩余配额（含暂存预留）/SHA-256；仅运行 Stage 1 本地规则提取，确定目录后由 `ai_draft` 核验目录及自动识别配置，私有目录仅限手动生成，返回短期 `upload_id`、原件摘要与预填元数据草稿，供 `commit_upload` 或 `replace_file` 原子提交复核 |
 | `GET /{PLUGIN_ID}/connection/attachments/download` | `bridge.download("connection/attachments/download", {bot_id, attachment_id}, filename)` | 校验管理员与归属后使用 `file_response` 流式返回，响应头强制 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff` |
 
 ### 7.2 界面布局与交互

@@ -1227,7 +1227,9 @@ def test_attachment_upload_and_late_response(page):
         if(v.action==='discard')window.discarded=v;
         return {ok:true};
       };
-      window.AstrBotPluginView.upload=async (_,file)=>{
+      window.AstrBotPluginView.upload=async (endpoint,file)=>{
+        if(endpoint.includes("?"))throw new Error("Plugin bridge endpoint is invalid.");
+        window.uploadEndpoint=endpoint;
         const upload={ok:true,filename:file.name,upload_id:'01',draft:{title:'初稿'}};
         if(file.name==='late.txt')return new Promise(r=>window.releaseLate=()=>r(upload));
         return upload;
@@ -1240,6 +1242,13 @@ def test_attachment_upload_and_late_response(page):
             dict(name=name, mimeType="text/plain", buffer=b"data")
         )
         if name == "first.txt":
+            page.wait_for_function(
+                "window.uploadEndpoint || document.querySelector('dialog .af-note').textContent"
+            )
+            assert not page.locator("dialog .af-note").inner_text()
+            assert (
+                page.evaluate("window.uploadEndpoint") == "connection/attachments/upload/native-1"
+            )
             page.get_by_role("button", name="入库").click()
             page.wait_for_function(
                 "window.committed?.title==='初稿' && window.committed.dir_id==='inbox'"
@@ -1326,6 +1335,8 @@ def test_attachment_directory_picker(page):
     root.get_by_role("button", name="新建").click()
     expect(root).not_to_contain_text("使用插件数据目录保存附件", timeout=500)
     dlg = root.locator("dialog")
+    close = dlg.get_by_role("button", name="关闭")
+    assert close.locator("svg").count() == 1 and not close.inner_text()
     dlg.locator('[name="visibility"]').select_option("selected")
     for action, label in [("查找群聊", "仅 @ 回复"), ("查找好友", "私聊")]:
         dlg.get_by_role("button", name=action).click()

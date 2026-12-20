@@ -46,8 +46,8 @@ class ConnectionView:
     async def attachments(self):
         return await attachment_panel.endpoint(self, "json")
 
-    async def attachment_upload(self):
-        return await attachment_panel.endpoint(self, "upload")
+    async def attachment_upload(self, bot_id):
+        return await attachment_panel.endpoint(self, "upload", bot_id=bot_id)
 
     async def attachment_download(self):
         return await attachment_panel.endpoint(self, "download")

@@ -209,10 +209,14 @@ async def handle(store, context, cfg, v):
     return {}
 
 
-async def endpoint(view, kind):
+async def endpoint(view, kind, *, bot_id=None):
     try:
         view._authorize_login()
-        if kind == "json":
+        if kind == "upload":
+            if request.query:
+                raise ValueError
+            v = {"bot_id": bot_id}
+        elif kind == "json":
             v = await request.json()
             if request.query:
                 raise ValueError

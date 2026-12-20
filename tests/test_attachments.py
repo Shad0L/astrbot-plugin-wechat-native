@@ -321,6 +321,7 @@ async def test_web_upload_download(tmp_path, monkeypatch):
     import json
 
     from astrbot.api.web import PluginRequest, bind_request_context
+    from astrbot.dashboard.api.plugins import _match_registered_web_api
     from starlette.requests import Request
     from test_connection_view import plugin, saved_robot
     from test_own_profile import profile_api
@@ -337,7 +338,8 @@ async def test_web_upload_download(tmp_path, monkeypatch):
 
     async def request(endpoint, query):
         path = "/astrbot_plugin_wechat_native/connection/attachments/" + endpoint
-        handler = next(h for p, h, _, _ in ctx.registered_web_apis if p == path)
+        method = "POST" if endpoint.startswith("upload/") else "GET"
+        handler, params = _match_registered_web_api(ctx.registered_web_apis, path, method)
 
         async def receive():
             return {
@@ -350,7 +352,7 @@ async def test_web_upload_download(tmp_path, monkeypatch):
         req = Request(
             dict(
                 type="http",
-                method="POST" if endpoint == "upload" else "GET",
+                method=method,
                 path=path,
                 headers=headers,
                 query_string=query.encode(),
@@ -358,16 +360,16 @@ async def test_web_upload_download(tmp_path, monkeypatch):
             receive,
         )
         with bind_request_context(PluginRequest(req, username="admin")):
-            return await handler()
+            return await handler(**params)
 
     from unittest.mock import AsyncMock
 
     monkeypatch.setattr(ctx, "llm_generate", AsyncMock(), raising=False)
-    upload = await request("upload", "bot_id=native-1")
+    upload = await request("upload/native-1", "")
     token = json.loads(upload.body)["upload_id"]
     assert "reason" in (await call("commit_upload", bot_id="two", upload_id=token, title="test"))[1]
     i = (await call("commit_upload", upload_id=token, title="test"))[1]["id"]
-    replacement = await request("upload", "bot_id=native-1")
+    replacement = await request("upload/native-1", "")
     assert (await call("replace_file", id=i, upload_id=json.loads(replacement.body)["upload_id"]))[
         1
     ]["ok"]

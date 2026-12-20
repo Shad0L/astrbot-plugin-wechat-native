@@ -75,7 +75,10 @@ export function createAttachments(bridge,select) {
     }
     function modal(title) {
       const dlg=el("dialog"),body=el("div","","af-form");
-      dlg.append(row(el("h3",title),button("关闭",()=>dlg.close())),el("div","","af-note"),body);
+      const close=button("",()=>dlg.close(),"af-close");
+      close.setAttribute("aria-label","关闭");
+      close.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg>';
+      dlg.append(row(el("h3",title),close),el("div","","af-note"),body);
       dlg.onclose=()=>dlg.remove();
       root.append(dlg);
       dlg.showModal();
@@ -280,7 +283,8 @@ export function createAttachments(bridge,select) {
         error("");
         stage.textContent="正在校验…";
         try {
-          const res=await bridge.upload(endpoint+"/upload?bot_id="+encodeURIComponent(bot_id),f);
+          // AstrBot rejects query strings and encodes each endpoint segment.
+          const res=await bridge.upload(endpoint+"/upload/"+bot_id,f);
           if(!valid()||!dlg.open||seq!==sequence){
             if(res?.upload_id)void release(res.upload_id);
             return;
@@ -298,7 +302,7 @@ export function createAttachments(bridge,select) {
             const draft=editor(fields,{...res.draft,aliases:[],dir_id:target,status:"active"},token,dlg);
             if(auto.checked && dir(target).visibility!=="admin_only")await draft(!data.auto);
           }
-        } catch {if(seq===sequence){stage.replaceChildren();error("暂存失败，请检查文件和配额。");}}
+        } catch {if(seq===sequence){stage.replaceChildren();error("上传未完成，请检查面板连接和服务端上传限制。");}}
       }
       file.onchange=()=>pick(file.files[0]);
       body.ondragover=e=>e.preventDefault();
