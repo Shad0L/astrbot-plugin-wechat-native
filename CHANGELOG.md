@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.22 — 2026-12-21
+
+- Send supported images, videos and audio from the [WeChat Attachment Library](docs/features.md#微信附件库) as native WeChat image, video and voice messages. Other attachments still arrive as files. If media validation fails or a size limit is exceeded, `wechat_send_attachment` reports the failure without resending as a file.
+- Request the original image when saving or replacing an attachment from chat. If Native only provides a standard image, thumbnail or WXGF preview, the tool asks the user to send the image as a file. In groups, suppress tool status messages and duplicate replies when saving a quoted image.
+- Fix inline previews when AstrBot unwraps the preview response. Add mouse-wheel zoom up to 8×, drag to pan, double-click to reset and a theme-aware transparency grid. Make attachment titles, filenames and usage notes easier to distinguish.
+- Show Dashboard notifications for manual refreshes, partial refresh failures and download requests. Automatic refreshes stay silent. Notifications follow the light or dark theme and respect reduced-motion preferences.
+
+## 0.4.21 — 2026-12-21
+
+- Fix reception of native WeChat stickers in private chats when media and stickers are enabled. (#44)
+- Prevent HTML injection when the [attachment preview](docs/attachment-preview.html) redraws user-entered values. (#45)
+
 ## 0.4.20 — 2026-12-20
 
 - Add the [WeChat Attachment Library](docs/features.md#微信附件库) (`enable_attachments`, disabled by default; `attachment_auto_describe`, disabled by default) with content-addressed deduplicated storage under the plugin data directory, fail-closed library binding, a 100 MiB default per-attachment limit (10 MiB for WeChat images, 25 MiB for voice), and a 1 GiB per-robot quota. (#42)
