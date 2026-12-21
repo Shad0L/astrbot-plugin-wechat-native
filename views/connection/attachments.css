@@ -290,7 +290,7 @@
   .att-sub .truncate { min-width: 0; }
   .att-usage {
     margin-top: 2px;
-    font-size: 13px;
+    font-size: 11.5px;
     color: var(--ink-secondary);
     white-space: nowrap;
     overflow: hidden;
