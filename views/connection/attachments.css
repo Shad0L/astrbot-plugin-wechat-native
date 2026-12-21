@@ -159,8 +159,18 @@
   .dir-strip-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 
   .archive-media {display:block;width:100%;max-height:60vh;object-fit:contain;background:#101722;border-radius:10px}
-  .image-viewport {height:min(60vh, max(180px, 88vh - 190px));overflow:hidden;border-radius:10px;background:#101722;user-select:none}
-  .image-viewport .archive-media {height:100%;border-radius:0}
+  .image-viewport {
+    height:min(60vh, max(180px, 88vh - 190px));
+    overflow:hidden;
+    border-radius:10px;
+    background-color:var(--subtle);
+    background-image:conic-gradient(from 90deg, light-dark(#f8fafc,#243145) 25%, transparent 0 50%, light-dark(#f8fafc,#243145) 0 75%, transparent 0);
+    background-size:24px 24px;
+    outline:1px solid var(--border);
+    outline-offset:-1px;
+    user-select:none;
+  }
+  .image-viewport .archive-media {height:100%;border-radius:0;background:transparent}
   .image-viewport.zoomed {cursor:grab;touch-action:none}
   .image-viewport.zoomed:active {cursor:grabbing}
   .image-zoom {display:flex;justify-content:center;gap:6px;margin-top:10px}
