@@ -1491,8 +1491,23 @@ article.profile-card { overflow: hidden; }
   color: white;
   background: #17243b;
   border-radius: 12px;
-  box-shadow: 0 6px 24px #0f172a30;
+  box-shadow: 0 8px 24px #0f172a26, 0 2px 6px #0f172a1a, inset 0 1px 0 #ffffff14;
   pointer-events: none;
+  overflow-wrap: anywhere;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity 160ms ease-out, transform 240ms cubic-bezier(.2,.8,.2,1),
+                display 240ms allow-discrete;
+    &[hidden] {
+      opacity: 0;
+      transform: translate(-50%, 6px);
+      transition-duration: 150ms;
+      transition-timing-function: ease-in;
+    }
+    @starting-style {
+      opacity: 0;
+      transform: translate(-50%, 12px) scale(.98);
+    }
+  }
 }
 #attachment-toast.failed::before {
   content: "!";
@@ -1517,6 +1532,15 @@ article.profile-card { overflow: hidden; }
   border: 2px solid #ffffff50;
   border-top-color: white;
   animation: profile-spin .8s linear infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(#panel-toast, #profile-toast, #attachment-toast):not([hidden], [data-state="loading"])::before {
+    animation: toast-icon 220ms cubic-bezier(.2,.8,.2,1);
+  }
+}
+@keyframes toast-icon {
+  from { opacity: 0; transform: scale(.75); }
+  to { opacity: 1; transform: scale(1); }
 }
 @keyframes profile-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {

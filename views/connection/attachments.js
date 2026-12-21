@@ -387,7 +387,8 @@ export function createAttachments(bridge,select) {
     }
     function notify(message,failed=false){
       if(!valid())return;
-      (root.querySelector("dialog[open]")||root).append(toast);
+      const host=root.querySelector("dialog[open]")||root;
+      if(toast.parentElement!==host)host.append(toast);
       toast.classList.toggle("failed",failed);
       toast.textContent=message;
       clearTimeout(toastTimer);

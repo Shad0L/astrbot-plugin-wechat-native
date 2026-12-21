@@ -36,7 +36,7 @@ export function createGroupView(bridge, select) {
   function notify(text) {
     clearTimeout(toastTimer)
     const host=dialog.open?dialog:view
-    host.append(toast)
+    if(toast.parentElement!==host)host.append(toast)
     toast.textContent=text
     toast.hidden=false
     toastTimer=setTimeout(()=>toast.hidden=true,2600)
