@@ -1222,6 +1222,39 @@ def test_attachment_large_video_preview_guard(page):
     assert page.evaluate("window.previewCalls") == 0
     dlg.get_by_role("button", name="仍要在线播放").click()
     page.wait_for_function("window.previewCalls===1")
+    toast = dlg.locator("#attachment-toast")
+    expect(toast).to_be_visible()
+    expect(toast).to_have_text("stop")
+    expect(root.locator(".af-note")).to_be_empty()
+    expect(toast).to_be_hidden(timeout=3500)
+
+
+def test_attachment_image_preview_after_move(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.evaluate("""() => {
+      const png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"+
+        "AAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const items=[{id:"pic",dir_id:"pub",title:"照片",filename:"photo.png",ext:"png",
+        status:"active",aliases:[],source_kind:"chat",sha256:"hash",byte_size:atob(png).length}];
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==="preview"){
+          const response={ok:true,data:btoa(atob(png).slice(v.offset,v.offset+32))};
+          return response.data ?? response; // AstrBot PluginViewFrame
+        }
+        return {ok:true,stats:{used:68,quota:1024,max:1024,logical:68},
+          directories:[{id:"pub",name:"公开",visibility:"public",targets:[]}],items};
+      };
+    }""")
+    page.set_default_timeout(2500)
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    root.locator(".att-row").click()
+    root.get_by_role("button", name="查看图片").click()
+    expect(root.locator("dialog")).not_to_contain_text("无法预览", timeout=500)
+    page.wait_for_function("document.querySelector('dialog img')?.naturalWidth === 1")
+    expect(root.locator("#attachment-toast")).to_be_hidden()
 
 
 def test_attachment_audio_preview(page):
@@ -1306,7 +1339,8 @@ def test_attachment_editor(page):
     expect(root.locator('[name="filter"]')).to_have_value("disabled")
     root.locator(".af-list button").click()
     root.get_by_role("button", name="下载").click()
-    expect(root.locator(".af-note")).to_contain_text("无法下载原件")
+    expect(root.locator("#attachment-toast")).to_contain_text("无法下载原件", timeout=500)
+    expect(root.locator(".af-note")).to_be_empty()
     root.locator("summary").click()
     audit = root.locator("details dl")
     expect(audit).to_contain_text("来源方式", timeout=1000)
@@ -1327,7 +1361,7 @@ def test_attachment_editor(page):
     for invalid in ["a" * 31, ",".join(map(str, range(9)))]:
         aliases.fill(invalid)
         root.get_by_role("button", name="保存修改").click()
-        expect(root.locator(".af-note")).to_contain_text("最多 8 个")
+        expect(root.locator("#attachment-toast")).to_contain_text("最多 8 个")
         assert page.evaluate("!window.edited")
     aliases.fill("")
     page.locator('#attachments-view [name="status"]').check()

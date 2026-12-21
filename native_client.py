@@ -2508,7 +2508,40 @@ class NativeClient:
             raise ValueError("Native 未提供文件发送能力")
         return min(size, upload)
 
-    async def send_file(self, thread, path, item, key, *, before_send, record_job):
+    async def send_file(
+        self, thread, path, item, key, *, before_send, record_job, record_chunks, image_quality
+    ):
+        ext = item["ext"]
+        if ext in {"jpg", "jpeg", "png", "gif", "webp"}:
+            kind, limit = "image", MAX_IMAGE_BYTES
+        elif ext in {"wav", "mp3", "m4a", "ogg", "aac", "flac", "silk"}:
+            kind, limit = "voice", MAX_VOICE_BYTES
+        elif ext in {"mp4", "mov"}:
+            kind = "video"
+            try:
+                limit = await self._video_limit()
+            except NativeAPIError as error:
+                raise ValueError("未能确认视频发送能力") from error
+        else:
+            kind = "file"
+
+        if kind != "file":
+            data, mime = await _load_outgoing_media(str(path), kind=kind, max_bytes=limit)
+            digest = await asyncio.to_thread(hashlib.sha256, data)
+            if digest.hexdigest() != item["sha256"]:
+                raise ValueError("附件原件校验失败")
+            await before_send()
+            callbacks = dict(record_job=record_job, before_send=before_send)
+            if kind == "image":
+                return await self.send_image(
+                    thread, data, mime, key, image_quality=image_quality, **callbacks
+                )
+            if kind == "voice":
+                return await self.send_voice(
+                    thread, data, mime, key, record_chunks=record_chunks, **callbacks
+                )
+            return await self.send_video(thread, data, mime, key, **callbacks)
+
         try:
             if item["byte_size"] > await self.file_limit():
                 raise ValueError("文件超限")
@@ -2919,7 +2952,7 @@ class NativeClient:
             record_chunks=record_chunks,
         )
 
-    async def load_outgoing_video(self, video) -> tuple[bytes, str]:
+    async def _video_limit(self) -> int:
         try:
             capabilities = await self._request("GET", self.prefix + "/capabilities")
         except NativeAPIError as error:
@@ -2939,10 +2972,12 @@ class NativeClient:
             or upload_limit <= 0
         ):
             raise ValueError("当前 Native 未提供视频发送能力或有效大小上限")
+        return min(self.video_max_bytes, send_limit, upload_limit)
+
+    async def load_outgoing_video(self, video) -> tuple[bytes, str]:
+        limit = await self._video_limit()
         source = await _outgoing_media_reference(video.file, video.url, video.path)
-        return await _load_outgoing_media(
-            source, kind="video", max_bytes=min(self.video_max_bytes, send_limit, upload_limit)
-        )
+        return await _load_outgoing_media(source, kind="video", max_bytes=limit)
 
     async def send_video(
         self,

@@ -1494,6 +1494,10 @@ article.profile-card { overflow: hidden; }
   box-shadow: 0 6px 24px #0f172a30;
   pointer-events: none;
 }
+#attachment-toast.failed::before {
+  content: "!";
+  background: #fca5a5;
+}
 #profile-toast::before, #attachment-toast::before {
   content: "✓";
   display: grid;

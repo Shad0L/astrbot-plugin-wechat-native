@@ -2017,6 +2017,12 @@ class WeChatNativeAdapter(Platform):
                                 key,
                                 record_job=lambda job_id: self.state.record_send_id(key, job_id),
                                 before_send=before_file,
+                                record_chunks=record_voice_progress,
+                                image_quality=(
+                                    "original"
+                                    if self.native_config.image_quality_original
+                                    else None
+                                ),
                             )
                         elif isinstance(part, FavoriteNoteAttachment):
                             receipt = await self.client.send_favorite_attachment(

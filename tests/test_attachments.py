@@ -780,6 +780,86 @@ def test_attachment_storage_guards(tmp_path, monkeypatch):
             store.open(None, "bot")
 
 
+@pytest.mark.parametrize("disable", [False, True])
+@pytest.mark.parametrize("ext,kind", [("png", "image"), ("mp4", "video"), ("wav", "voice")])
+async def test_send_library_media(serve, tmp_path, disable, ext, kind):
+    import json
+
+    from aiohttp import web
+    from test_history_tools import tool_event
+    from test_native_client import VALID_PNG
+    from test_send_video import MP4
+    from test_voice import WAV
+
+    data = {"png": VALID_PNG, "mp4": MP4, "wav": WAV}[ext]
+    ad, event, raw = await tool_event(
+        serve, tmp_path, enable_attachments=True, attachments_dir=str(tmp_path)
+    )
+    uploads, sends = [], []
+    try:
+        kv = KV()
+        store = await module("attachment_store").library(kv, ad.native_config, ad.meta().id)
+        directory = store.directory(dict(name="资料", visibility="public"))
+        path = store.temp()
+        path.write_bytes(data)
+        item = store.save(dict(title="示例"), store.stage(path, f"示例.{ext}"))
+        store.save(dict(id=item["id"], dir_id=directory))
+
+        async def handler(req):
+            if "/messages/" in req.path:
+                return web.json_response(raw)
+            if req.path.endswith("/capabilities"):
+                return web.json_response(
+                    dict(
+                        mediaKinds=["file", kind],
+                        mediaSendMaxBytes={"file": 10000, kind: 10000},
+                        mediaUploadMaxBytes=10000,
+                    )
+                )
+            if req.path.endswith("/uploads"):
+                part = await (await req.multipart()).next()
+                uploads.append(await part.read())
+                if disable:
+                    store.save(dict(id=item["id"], status="disabled"))
+                return web.json_response(
+                    dict(id="src", byteLength=len(data), sha256=item["sha256"])
+                )
+            assert req.path.endswith("/sends")
+            sends.append(await req.json())
+            receipt = dict(messageIds=["f"])
+            if kind == "voice":
+                receipt["chunks"] = [
+                    dict(index=0, state="accepted", durationMs=100, serverMessageId="904")
+                ]
+            return web.json_response(
+                dict(
+                    id="job",
+                    kind="send",
+                    accountId="a",
+                    threadId=raw["threadId"],
+                    sourceId="src",
+                    state="accepted",
+                    serverMessageId="904",
+                    result=receipt,
+                )
+            )
+
+        ad.client.api_url = await serve(handler)
+        run = module("attachment_tools").run
+        assert json.loads(await run(kv, event, "wechat_search_attachments"))["items"]
+        result = await run(
+            kv, event, "wechat_send_attachment", attachment_id=item["id"], expected_revision=0
+        )
+        assert uploads == [data]
+        assert [body["kind"] for body in sends] == ([] if disable else [kind])
+        assert json.loads(result)["ok"] is not disable
+        if kind == "voice" and not disable:
+            key = ad.state.action_intent("a", raw["threadId"], raw["id"])["key"]
+            assert ad.state.voice_chunks(key)[0]["state"] == "accepted"
+    finally:
+        await ad.terminate()
+
+
 @pytest.mark.parametrize("previous", ["accepted", "needs_review", "failed"])
 async def test_group_attachment_cooldown(serve, tmp_path, previous):
     import json

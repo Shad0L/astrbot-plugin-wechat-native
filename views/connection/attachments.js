@@ -246,13 +246,18 @@ export function createAttachments(bridge,select) {
     const permissions=(d,names)=>labels[d.visibility]+(d.visibility==="selected"?" · "+
       d.targets.map(id=>names?.has(id)?names.get(id)+"（"+id+"）":id).join("、"):"");
     function error(message) {
-      if(valid()) (root.querySelector("dialog[open] .af-note")||notice).textContent=message;
+      if(!valid())return;
+      const inline=root.querySelector("dialog[open] .af-note");
+      if(inline)inline.textContent=message;
+      else if(message)notify(message,true);
     }
     async function call(action,params={}) {
       if(!valid())return;
       try {
         const res=await bridge.apiPost(endpoint,{...params,bot_id,action});
         if(!valid())return;
+        // AstrBot's PluginViewFrame unwraps a top-level data field.
+        if(action==="preview" && typeof res==="string")return {ok:true,data:res};
         if(res?.ok)return res;
         error(res?.reason||"操作未完成，请刷新核对。");
       } catch {error("附件库不可用，请检查是否启用附件库及管理员权限。");}
@@ -278,7 +283,11 @@ export function createAttachments(bridge,select) {
     async function load() {
       const seq=++revision;
       const res=await call("overview");
-      if(!res || revision!==seq)return;
+      if(revision!==seq||!valid())return;
+      if(!res){
+        if(!data)notice.textContent="";
+        return;
+      }
       data=res;
       const st=data.stats;
       notice.textContent="";
@@ -319,8 +328,10 @@ export function createAttachments(bridge,select) {
       if(res.id && !action.startsWith("dir_"))selected=res.id;
       await load();
     }
-    function notify(message){
+    function notify(message,failed=false){
       if(!valid())return;
+      (root.querySelector("dialog[open]")||root).append(toast);
+      toast.classList.toggle("failed",failed);
       toast.textContent=message;
       clearTimeout(toastTimer);
       toast.hidden=false;
