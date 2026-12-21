@@ -815,6 +815,8 @@ async def test_fetch_image_uses_jpeg_preview_for_wxgf_and_never_requests_raw_wxg
 
     async with client(await serve(handler)) as c:
         data = await c.fetch_image("m1")
+        with pytest.raises(module("native_client").MediaError):
+            await c.fetch_image("m1", original_only=True)
     assert data == VALID_JPEG
     assert queries == [{"representation": "preview"}]
 

@@ -962,6 +962,9 @@ async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
         "normal_video",
         "changed",
         "bad_image",
+        "remote_original",
+        "downgraded_image",
+        "thumbnail_only",
         "revoked",
     ],
 )
@@ -970,8 +973,9 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     import json
 
     from aiohttp import web
+    from astrbot.api.event import MessageChain
     from test_adapter import make_adapter, message, native_event
-    from test_native_client import VALID_PNG, media_asset
+    from test_native_client import VALID_JPEG, VALID_PNG, media_asset
     from test_tool_policy import apply, names
 
     group = case not in ("private", "recent", "ambiguous")
@@ -1035,7 +1039,12 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     if case in ("recent", "ambiguous"):
         trigger = message(body="保存刚才的图片")
     ad, q, _, _ = await make_adapter(
-        serve, tmp_path, trigger, enable_attachments=True, attachments_dir=str(tmp_path)
+        serve,
+        tmp_path,
+        trigger,
+        enable_attachments=True,
+        attachments_dir=str(tmp_path),
+        group_reply_style="plain",
     )
     kv = KV()
     plugin = object.__new__(module("main").WeChatNativePlugin)
@@ -1047,8 +1056,15 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
         data = MP4 if case != "bad_video" else b"broken"
     reads = 0
     transferred = False
+    replies = []
+    check_reply = case in ("remote_original", "thumbnail_only")
 
     async def handler(req):
+        if req.path.endswith("/sends"):
+            replies.append((await req.json())["text"])
+            return web.json_response(
+                dict(id="reply", accountId="a", destination=thread, state="accepted")
+            )
         if req.path.endswith("/capabilities"):
             return web.json_response(
                 dict(
@@ -1072,12 +1088,43 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             return web.json_response(original)
         nonlocal transferred
         if req.path.endswith("/messages/pic/media-transfers"):
-            assert await req.json() == dict(messageId="pic", assetId="asset", quality="original")
+            if case in ("remote_original", "downgraded_image", "thumbnail_only"):
+                assert await req.json() == dict(messageId="pic", quality="original")
+            else:
+                assert await req.json() == dict(
+                    messageId="pic", assetId="asset", quality="original"
+                )
             transferred = True
             return web.json_response(
                 dict(id="job", state="completed", accountId="a", assetId="asset", messageId="pic")
             )
         if req.path.endswith("/messages/pic/media"):
+            if case in ("remote_original", "downgraded_image", "thumbnail_only"):
+                items = [
+                    media_asset(
+                        "cached",
+                        message_id="pic",
+                        accountId="a",
+                        variant="thumbnail" if case == "thumbnail_only" else "standard",
+                    )
+                ]
+                if case != "thumbnail_only":
+                    items.append(
+                        media_asset(
+                            "asset",
+                            message_id="pic",
+                            accountId="a",
+                            data=data,
+                            content_type=mime,
+                            state="available" if transferred else "remote",
+                            actualVariant="thumbnail"
+                            if transferred and case == "downgraded_image"
+                            else "original",
+                        )
+                    )
+                return web.json_response(dict(items=items))
+            if req.path.endswith("/media/cached/content"):
+                return web.Response(body=VALID_JPEG, content_type="image/jpeg")
             return web.json_response(
                 dict(
                     items=[
@@ -1117,6 +1164,10 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
         assert not json.loads(await plugin.wechat_save_attachment(event, "架构图"))["ok"]
         event.role = "admin"
         assert tool in names(apply(event))
+        if check_reply:
+            status = MessageChain(type="tool_call").message("调用工具: wechat_save_attachment")
+            await event.send(status)
+            assert not replies
         if group:
             assert not {"wechat_update_attachment", "wechat_delete_attachment"} & set(
                 names(apply(event))
@@ -1130,7 +1181,26 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
         if case == "wrong_chat":
             original["threadId"] = "other@chatroom"
         result = json.loads(await plugin.wechat_save_attachment(event, "架构图"))
+        if check_reply:
+            await event.send(status)
+            await event.send(MessageChain())
+            text_reply = "图片已保存到待整理" if result["ok"] else "未能取得原图，未保存"
+            if result["ok"]:
+                await event.send(MessageChain().message(text_reply))
+            else:
+                reply = event.plain_result("未能取得原图，").message("未保存")
+                event.set_result(reply)
+                for part in reply.chain:
+                    await event.send(reply.derive([part]))
+            await event.send(MessageChain().message(text_reply))
+            assert replies == [text_reply]
         store = await module("attachment_store").library(kv, ad.native_config, ad.meta().id)
+        if case in ("remote_original", "downgraded_image", "thumbnail_only"):
+            assert transferred
+        if case in ("downgraded_image", "thumbnail_only"):
+            assert not result["ok"] and not store.rows()
+            assert "原图" in result["message"]
+            return
         if case in (
             "bad_video",
             "video_recall",

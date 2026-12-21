@@ -505,6 +505,30 @@ class WeChatNativeEvent(AstrMessageEvent):
             return
         if status in {"needs_review", "failed", "partial"}:
             raise RuntimeError("此消息的回复需人工检查，禁止自动重发")
+        if (
+            message.type == "tool_call"
+            and "wechat_save_attachment" in message.get_plain_text()
+            and raw
+            and has_real_mention(raw)
+            and isinstance(raw.get("quote"), dict)
+            and raw["quote"].get("type") == 3
+        ):
+            return
+        if self.get_extra("wechat_native_image_save"):
+            if not message.chain or self.get_extra("wechat_native_image_save_reply"):
+                return
+            # AstrBot may send the same result one Plain component at a time.
+            result = self.get_result()
+            if (
+                result
+                and result.chain
+                and len(result.chain) > 1
+                and message.chain[-1] is result.chain[0]
+                and all(isinstance(part, Plain) for part in result.chain)
+            ):
+                message = message.derive([*message.chain[:-1], *result.chain])
+            # Reserve the single result before yielding to a concurrent send.
+            self.set_extra("wechat_native_image_save_reply", True)
         try:
             sent = await self.adapter.send_chain(
                 raw["threadId"]

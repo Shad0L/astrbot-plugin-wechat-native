@@ -2080,12 +2080,27 @@ class NativeClient:
         max_bytes: int = MAX_IMAGE_BYTES,
         guard=None,
         item_id: str | None = None,
+        original_only: bool = False,
     ) -> bytes:
+        async def load_assets():
+            assets = await self._load_image_assets(
+                message_id, quoted=quoted, guard=guard, item_id=item_id
+            )
+            if not original_only:
+                return assets
+            # Apply the same policy after transfer: Native can return a lower actualVariant.
+            return [
+                asset
+                for asset in assets
+                if asset.get("variant") == "original"
+                and _effective_variant(asset) == "original"
+                and asset.get("contentType") != "image/x-wxgf"
+                and str(asset.get("format", "")).lower() != "wxgf"
+            ]
+
         try:
             async with asyncio.timeout(self.media_timeout):
-                assets = await self._load_image_assets(
-                    message_id, quoted=quoted, guard=guard, item_id=item_id
-                )
+                assets = await load_assets()
                 errors: list[MediaError] = []
                 tried_ids: set[str] = set()
 
@@ -2184,9 +2199,7 @@ class NativeClient:
                                     guard=guard,
                                     item_id=item_id,
                                 )
-                            assets = await self._load_image_assets(
-                                message_id, quoted=quoted, guard=guard, item_id=item_id
-                            )
+                            assets = await load_assets()
                             refreshed_high = sorted(
                                 (
                                     a

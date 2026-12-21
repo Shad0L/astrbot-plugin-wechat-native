@@ -11,7 +11,7 @@ from astrbot.api.event import MessageChain
 from .attachment_store import library
 from .config import MAX_IMAGE_BYTES, MAX_VOICE_BYTES
 from .event import has_real_mention, message_timestamp
-from .native_client import valid_message_page, validate_image_bytes
+from .native_client import MediaError, valid_message_page, validate_image_bytes
 from .tool_support import (
     TOOL_RESULT_MAX_BYTES,
     ToolError,
@@ -399,9 +399,17 @@ async def mutate(plugin, ctx, store, name, v, raw):
                 filename = f"{stem}.json"
                 await asyncio.to_thread(p.write_bytes, data)
             elif item["type"] == 3:
-                data = await ad.client.fetch_image(
-                    item["id"], max_bytes=min(limit, MAX_IMAGE_BYTES), guard=guard
-                )
+                try:
+                    data = await ad.client.fetch_image(
+                        item["id"],
+                        max_bytes=min(limit, MAX_IMAGE_BYTES),
+                        guard=guard,
+                        original_only=True,
+                    )
+                except MediaError as error:
+                    if error.reason in {"recalled", "missing_scope"}:
+                        raise
+                    raise ToolError("not_available", "original_unavailable") from error
                 suffix = validate_image_bytes(data).split("/")[1].replace("jpeg", "jpg")
                 title = re.sub(r"(?i)\.(?:jpe?g|png|gif|webp)$", "", v["title"].strip())
                 filename = f"{title or '图片'}.{suffix}"
@@ -475,10 +483,17 @@ async def run(plugin, event, name, **v):
 
     try:
         ctx = authorize(event, name)
+        raw = event.message_obj.raw_message
+        if (
+            name == "wechat_save_attachment"
+            and ctx.thread.endswith("@chatroom")
+            and isinstance(raw.get("quote"), dict)
+            and raw["quote"].get("type") == 3
+        ):
+            event.set_extra("wechat_native_image_save", True)
         async with track_send_task(ctx.adapter):
             store = await library(plugin, ctx.adapter.native_config, ctx.adapter.meta().id)
             authorize(event, name)
-            raw = event.message_obj.raw_message
             if name == "wechat_search_attachments":
                 out = search(ctx, store, v)
             elif name == "wechat_send_attachment":
@@ -492,6 +507,8 @@ async def run(plugin, event, name, **v):
             out["message"] = "请重新检索并确认文件版本。"
         if err.reason == "history_incomplete":
             out["message"] = "聊天记录不完整，请分段合并转发后再引用保存。"
+        if err.reason == "original_unavailable":
+            out["message"] = "未能取得可用原图，未保存。请将图片作为文件发送后再引用保存。"
         if err.reason == "upload_pending":
             out["message"] = "请等待微信上传完成后重试。"
         return encode(out)
