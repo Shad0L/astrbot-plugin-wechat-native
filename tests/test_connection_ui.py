@@ -117,8 +117,26 @@ def test_manual_refresh_toast(page):
     expect(toast).to_be_hidden()
     refresh.click()
     expect(toast).to_have_text("正在刷新…", timeout=1000)
+
+    def check_theme(theme):
+        page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+        expect(toast).to_have_css(
+            "background-color",
+            "rgb(255, 255, 255)" if theme == "light" else "rgb(17, 24, 39)",
+            timeout=500,
+        )
+        return toast.evaluate("""node => {
+          const icon = getComputedStyle(node, "::before");
+          return {text: getComputedStyle(node).color, spinner: icon.borderTopColor,
+                  badge: [icon.color, icon.backgroundColor]};
+        }""")
+
+    light = check_theme("light")
+    dark = check_theme("dark")
+    assert light["text"] != dark["text"] and light["spinner"] != dark["spinner"]
     complete(page, online, 1)
     expect(toast).to_have_text("连接状态和统计已刷新")
+    assert check_theme("dark")["badge"] != check_theme("light")["badge"]
     page.clock.fast_forward(3000)
     expect(toast).to_be_hidden()
     page.evaluate("window.panelError = true")
@@ -126,6 +144,7 @@ def test_manual_refresh_toast(page):
     complete(page, online, 2)
     expect(toast).to_have_text("连接状态已刷新，统计加载失败")
     expect(toast).to_have_attribute("data-state", "error")
+    assert check_theme("light")["badge"] != check_theme("dark")["badge"]
     page.evaluate("window.panelError = false")
     refresh.click()
     complete(page, {"state": "failed", "reason": "连接失败"}, 3)
