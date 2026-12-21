@@ -109,7 +109,7 @@ export function createGroupView(bridge, select) {
     }
     list()
   }
-  async function list(more=false) {
+  async function list(more=false,manual=false) {
     clearTimeout(searchTimer)
     const ticket=++epoch
     const args={search:$("group-search").value.trim()}
@@ -126,6 +126,7 @@ export function createGroupView(bridge, select) {
     listCursor=data.cursor
     groups.push(...data.items)
     entries()
+    if(manual)notify("群列表已刷新")
     if(!group && groups.length && !matchMedia("(max-width:780px)").matches)choose(0,false)
   }
   function entries() {
@@ -273,7 +274,7 @@ export function createGroupView(bridge, select) {
     switch(key){
       case "close":return close()
       case "back":root.firstElementChild.classList.remove("open");return
-      case "refresh":return list()
+      case "refresh":return list(false,true)
       case "more":return list(true)
       case "sync":case "sync_members":return submit(key)
       case "name":case "remark":case "nick":case "notice":return edit(key)

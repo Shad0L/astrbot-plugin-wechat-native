@@ -34,6 +34,62 @@ function group(cls,...children) {
   box.append(...children);
   return box;
 }
+function imagePreview(img) {
+  const frame=group("image-viewport",img);
+  img.draggable=false;
+  let scale=1,x=0,y=0,drag=null;
+  const reset=button("100%",()=>zoom(1),"btn btn-sm mono");
+  reset.title="还原至适应窗口";
+  const smaller=button("−",()=>zoom(scale/1.25),"btn btn-sm");
+  const larger=button("+",()=>zoom(scale*1.25),"btn btn-sm");
+  smaller.setAttribute("aria-label","缩小图片");
+  larger.setAttribute("aria-label","放大图片");
+  function draw() {
+    const w=frame.clientWidth,h=frame.clientHeight;
+    const fit=Math.min(w/img.naturalWidth,h/img.naturalHeight);
+    // Keep the fitted image area covered, even with letterboxing.
+    const limit=fit*(scale-1)/2;
+    const clamp=(value,max)=>Math.max(-max,Math.min(value,max));
+    x=clamp(x,img.naturalWidth*limit);
+    y=clamp(y,img.naturalHeight*limit);
+    img.style.transform=`translate(${x}px,${y}px) scale(${scale})`;
+    frame.classList.toggle("zoomed",scale>1);
+    reset.textContent=Math.round(scale*100)+"%";
+    smaller.disabled=scale===1;
+    larger.disabled=scale===8;
+  }
+  function zoom(target,cx=0,cy=0) {
+    if(!img.naturalWidth)return;
+    const next=Math.min(8,Math.max(1,target));
+    x=cx+(x-cx)*next/scale;
+    y=cy+(y-cy)*next/scale;
+    scale=next;
+    draw();
+  }
+  frame.addEventListener("wheel",e=>{
+    if(!e.deltaY||e.ctrlKey||e.metaKey)return;
+    e.preventDefault();
+    const rect=frame.getBoundingClientRect();
+    const delta=e.deltaY*(e.deltaMode?0.08:0.002);
+    zoom(scale*Math.exp(-Math.max(-0.25,Math.min(delta,0.25))),
+      e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2);
+  },{passive:false});
+  frame.onpointerdown=e=>{
+    if(scale===1||e.button!==0||!e.isPrimary)return;
+    frame.setPointerCapture(e.pointerId);
+    drag={x:e.clientX-x,y:e.clientY-y};
+  };
+  frame.onpointermove=e=>{
+    if(!drag||!frame.hasPointerCapture(e.pointerId))return;
+    x=e.clientX-drag.x;
+    y=e.clientY-drag.y;
+    draw();
+  };
+  frame.onlostpointercapture=()=>{drag=null;};
+  frame.ondblclick=()=>zoom(1);
+  smaller.disabled=true;
+  return group("image-preview",frame,group("image-zoom",smaller,reset,larger));
+}
 function badge(a) {
   return el("span",a.ext.toUpperCase().slice(0,4),"ext-badge ext-"+a.ext);
 }
@@ -280,7 +336,7 @@ export function createAttachments(bridge,select) {
         dlg.close();run();
       },"btn btn-primary")));
     }
-    async function load() {
+    async function load(manual=false) {
       const seq=++revision;
       const res=await call("overview");
       if(revision!==seq||!valid())return;
@@ -301,7 +357,7 @@ export function createAttachments(bridge,select) {
         group("volume-head",el("span","附件库","tag tag-muted"),el("strong","attachments","mono")),
         group("quota-row",progress,el("span",bytes(progress.value)+" / "+bytes(st.quota),"mono"),
           el("span","去重节省 "+bytes(Math.max(0,st.logical-st.used))),el("span","共 "+data.items.length+" 份"))),
-        group("volume-actions",button("刷新",load,"btn","refresh"),button("上传文件",()=>upload(),"btn btn-primary","upload")));
+        group("volume-actions",button("刷新",()=>load(true),"btn","refresh"),button("上传文件",()=>upload(),"btn btn-primary","upload")));
       folders.replaceChildren();
       if(!dir(folder))folder="";
       for(const d of [{id:"",name:"全部附件"},...data.directories]) {
@@ -316,6 +372,7 @@ export function createAttachments(bridge,select) {
         if(d.id==="inbox")folders.append(group("dir-divider"));
       }
       render();
+      if(manual)notify("附件库已刷新");
     }
     async function save(action,v={},dlg) {
       const res=await call(action,v);
@@ -367,11 +424,11 @@ export function createAttachments(bridge,select) {
           title.append(el("span","已停用","tag tag-amber"));
         }
         b.append(badge(a),group("att-body",title,
-          group("att-sub",el("span",a.filename,"mono truncate"),el("span","· "+bytes(a.byte_size)),
+          group("att-sub",el("span",a.filename,"truncate"),el("span","· "+bytes(a.byte_size)),
             el("span",a.source_kind==="chat"?"· 微信保存":"· 面板上传")),
-          el("span",a.when_to_send||"未填写适用场景描述","att-usage"),
+          el("span",a.when_to_send||"未填写适用场景描述",a.when_to_send?"att-usage":"att-usage is-empty"),
           group("att-meta-row",group("att-meta-grant",dot(folderInfo),folderInfo.name+" · "+labels[folderInfo.visibility]),
-            el("span","·","att-meta-sep"),el("span","已发 "+(a.send_count||0)+" 次","mono"))));
+            el("span","·","att-meta-sep"),el("span","已发 "+(a.send_count||0)+" 次"))));
         list.append(b);
       }
       list.scrollTop=old;
@@ -490,8 +547,10 @@ export function createAttachments(bridge,select) {
 
     const INLINE_VIDEO_WARN_BYTES = 25 * 1024 * 1024;
     async function downloadAttachment(a) {
-      try {await bridge.download(endpoint+"/download",{bot_id,attachment_id:a.id},a.filename);}
-      catch {error("无法下载原件");}
+      try {
+        await bridge.download(endpoint+"/download",{bot_id,attachment_id:a.id},a.filename);
+        notify("已发起下载");
+      } catch {error("无法下载原件");}
     }
     async function openPreview(a) {
       const {dlg,body}=modal(a.title);
@@ -540,7 +599,12 @@ export function createAttachments(bridge,select) {
           }
           media.src=url;
           progress.textContent=a.filename+" · "+bytes(a.byte_size);
-          body.prepend(media);
+          if(video||audio)body.prepend(media);
+          else {
+            dlg.classList.add("wide");
+            media.alt=a.filename;
+            body.prepend(imagePreview(media));
+          }
         } catch {progress.textContent="无法预览，请刷新后重试或下载原件。";}
       }
       if(category(a)==="video"&&a.byte_size>INLINE_VIDEO_WARN_BYTES){

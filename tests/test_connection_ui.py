@@ -104,6 +104,38 @@ def complete(page, result, index=0):
     )
 
 
+def test_manual_refresh_toast(page):
+    page.clock.install()
+    open_view(page, [{"id": "native-1"}])
+    page.evaluate("value => window.panelResult = value", panel_result())
+    start_check(page)
+    online = {"state": "connected", "wechat_online": True}
+    complete(page, online)
+    refresh = page.locator("#test-connection")
+    toast = page.locator("#panel-toast")
+    expect(refresh).to_be_enabled()
+    expect(toast).to_be_hidden()
+    refresh.click()
+    expect(toast).to_have_text("正在刷新…", timeout=1000)
+    complete(page, online, 1)
+    expect(toast).to_have_text("连接状态和统计已刷新")
+    page.clock.fast_forward(3000)
+    expect(toast).to_be_hidden()
+    page.evaluate("window.panelError = true")
+    refresh.click()
+    complete(page, online, 2)
+    expect(toast).to_have_text("连接状态已刷新，统计加载失败")
+    expect(toast).to_have_attribute("data-state", "error")
+    page.evaluate("window.panelError = false")
+    refresh.click()
+    complete(page, {"state": "failed", "reason": "连接失败"}, 3)
+    expect(toast).to_have_text("统计已刷新，连接检测失败")
+    page.evaluate("window.panelResult = {statistics: {available: false}}")
+    refresh.click()
+    complete(page, online, 4)
+    expect(toast).to_have_text("连接状态已刷新，暂无统计数据", timeout=1000)
+
+
 def test_four_states_single_automatic_check_and_manual_retry(page):
     open_view(page, [{"id": "native-1"}])
     expect(page.get_by_role("heading", name="WeChat Native 面板")).to_be_visible()
@@ -479,6 +511,7 @@ def test_automatic_refresh_is_non_overlapping_and_pauses_when_hidden(page):
     page.wait_for_function("window.pendingChecks.length === 2")
     complete(page, {"state": "connected", "wechat_online": True}, 1)
     expect(page.get_by_role("button", name="刷新")).to_be_enabled()
+    expect(page.locator("#panel-toast")).to_be_hidden()
     expect(page.locator(f'#daily-chart [data-day="{focused_day}"]')).to_be_focused()
     page.evaluate("Object.defineProperty(document, 'hidden', {get: () => true})")
     page.clock.fast_forward(60000)
@@ -1139,6 +1172,9 @@ def test_group_management(page):
     complete(page, dict(health="online", state="connected", wechat_online=True))
     page.set_default_timeout(2000)
     page.locator("#groups-tab").click()
+    expect(page.locator("#group-toast")).to_be_hidden()
+    page.get_by_role("button", name="刷新群列表").click()
+    expect(page.locator("#group-toast")).to_have_text("群列表已刷新", timeout=1000)
     page.locator("#groups-view .item").click()
     page.get_by_role("button", name="编辑群名称").click()
     page.locator("#group-value").fill("新群名")
@@ -1219,6 +1255,7 @@ def test_attachment_large_video_preview_guard(page):
     assert page.evaluate("window.previewCalls") == 0
     dlg.get_by_role("button", name="下载原件").click()
     page.wait_for_function("window.downloaded?.filename==='big.mp4'")
+    expect(dlg.locator("#attachment-toast")).to_have_text("已发起下载", timeout=1000)
     assert page.evaluate("window.previewCalls") == 0
     dlg.get_by_role("button", name="仍要在线播放").click()
     page.wait_for_function("window.previewCalls===1")
@@ -1255,6 +1292,45 @@ def test_attachment_image_preview_after_move(page):
     expect(root.locator("dialog")).not_to_contain_text("无法预览", timeout=500)
     page.wait_for_function("document.querySelector('dialog img')?.naturalWidth === 1")
     expect(root.locator("#attachment-toast")).to_be_hidden()
+    image = root.locator("dialog img")
+    initial = image.bounding_box()
+    x, y = initial["x"] + initial["width"] / 2, initial["y"] + initial["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.wheel(0, -120)
+    page.wait_for_function(
+        "w => document.querySelector('dialog img').getBoundingClientRect().width > w",
+        arg=initial["width"],
+        timeout=1000,
+    )
+    enlarged = image.bounding_box()
+    page.mouse.down()
+    page.mouse.move(x + 20, y)
+    page.mouse.up()
+    assert image.bounding_box()["x"] > enlarged["x"]
+    page.mouse.wheel(0, 120)
+    expect(root.get_by_role("button", name="100%")).to_be_visible()
+    assert image.bounding_box() == initial
+    page.mouse.wheel(0, -120)
+    expect(root.get_by_role("button", name="100%")).to_be_hidden()
+    page.keyboard.press("Escape")
+    root.get_by_role("button", name="查看图片").click()
+    expect(root.get_by_role("button", name="100%")).to_be_visible()
+    assert image.bounding_box() == initial
+
+    page.set_viewport_size({"width": 1280, "height": 820})
+    initial = image.bounding_box()
+    x = initial["x"] + initial["width"] * 0.65
+    y = initial["y"] + initial["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.wheel(0, -120)
+    expect(root.get_by_role("button", name="100%")).to_be_hidden()
+    enlarged = image.bounding_box()
+    assert abs(enlarged["x"] + enlarged["width"] * 0.65 - x) < 1
+    page.mouse.dblclick(x, y)
+    assert image.bounding_box() == initial
+    root.get_by_role("button", name="放大图片").click()
+    root.get_by_role("button", name="125%").click()
+    assert image.bounding_box() == initial
 
 
 def test_attachment_audio_preview(page):
@@ -1307,6 +1383,9 @@ def test_attachment_editor(page):
     page.click("#attachments-tab", timeout=2000)
     root = page.locator("#attachments-view")
     expect(root.get_by_text("已发 3 次", exact=True)).to_be_visible(timeout=1000)
+    expect(root.locator("#attachment-toast")).to_be_hidden()
+    root.get_by_role("button", name="刷新", exact=True).click()
+    expect(root.locator("#attachment-toast")).to_have_text("附件库已刷新", timeout=1000)
     for width in (320, 900, 1280):
         page.set_viewport_size({"width": width, "height": 760})
         assert root.evaluate("el => el.scrollWidth <= el.clientWidth")
