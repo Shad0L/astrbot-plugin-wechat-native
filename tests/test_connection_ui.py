@@ -898,6 +898,7 @@ def test_profile_tabs_and_private_edit(page):
     page.wait_for_function("window.pendingChecks.length===2")
     complete(page, dict(health="online", state="connected", wechat_online=True), 1)
     expect(page.locator("#profile-name")).to_have_text("小橘")
+    expect(page.locator("#profile-fields .profile-line").first).to_have_css("font-size", "12px")
     expect(page.locator("#profile-notice")).to_be_empty(timeout=500)
     expect(page.locator("#profile-review")).to_have_count(0)
     page.get_by_role("button", name="编辑个人资料").click()
@@ -1616,6 +1617,27 @@ def test_attachment_directory_picker(page):
     expect(dlg.locator('[name="targets"]')).to_have_value("甲@chatroom\n甲")
 
 
+def test_panel_navigation_on_small_screens(page):
+    open_view(page, [{"id": "native-1"}])
+    nav = page.get_by_role("navigation", name="面板页面")
+    buttons = nav.get_by_role("button")
+    for width in (320, 420):
+        page.set_viewport_size({"width": width, "height": 640})
+        boxes = [button.bounding_box() for button in buttons.all()]
+        assert len(boxes) == 4
+        assert len({box["y"] for box in boxes}) == 1
+        assert all(box["height"] >= 44 for box in boxes)
+        bounds = nav.bounding_box()
+        assert boxes[-1]["x"] + boxes[-1]["width"] == bounds["x"] + bounds["width"]
+
+    page.emulate_media(forced_colors="active")
+    buttons.first.focus()
+    page.keyboard.press("Tab")
+    expect(buttons.nth(1)).to_be_focused()
+    expect(buttons.nth(1)).to_have_css("outline-style", "solid")
+    expect(nav.locator('[aria-pressed="true"]')).to_have_css("text-decoration-line", "underline")
+
+
 def test_panel_shared_control_styles(page):
     open_view(page, [{"id": "native-1"}])
     start_check(page)
@@ -1649,6 +1671,9 @@ def test_panel_shared_control_styles(page):
             "dialog": styles("dialog[open]"),
         }
 
+    for view in ("overview", "account", "groups", "attachments"):
+        assert styles(f"#{view}-view")[1] == "12px"
+
     refresh = styles("#test-connection")
     page.click("#attachments-tab")
     page.locator("#attachments-view [data-folder]").wait_for()
@@ -1666,6 +1691,9 @@ def test_panel_shared_control_styles(page):
     page.keyboard.press("Escape")
     page.click("#groups-tab")
     page.click("#groups-view .item")
+    group_tabs = page.locator("#groups-view [data-tab]")
+    expect(group_tabs).to_have_count(3)
+    assert all(tab.bounding_box()["height"] >= 44 for tab in group_tabs.all())
     page.get_by_role("button", name="编辑群名称").click()
     group = dialog_styles("#group-title", "#group-value", "#group-form button:last-child")
     assert refresh == reference_button
