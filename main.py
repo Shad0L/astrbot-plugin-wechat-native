@@ -696,7 +696,7 @@ class WeChatNativePlugin(Star):
     async def wechat_save_attachment(
         self,
         event: AstrMessageEvent,
-        title: str,
+        title: str = "",
         when_to_send: str = "",
         aliases: str = "",
         dir_id: str = "inbox",
@@ -707,9 +707,11 @@ class WeChatNativePlugin(Star):
         群聊须引用原消息并真实 @机器人，只存入待整理（inbox）。
         群聊保存引用图片时直接调用，不预告进度。成功或失败都只用一句话说明最终结果。
         私聊无引用时仅可保存本人 5 分钟内唯一的图片或文件。默认私有，仅明确授权时指定其他目录。
+        引用中的 [视频]、[图片] 由工具读取原件，无需链接，不要把占位符或保存请求写入摘要。
+        同一条保存请求只调用一次，根据工具结果回复，不要重复提交。
 
         Args:
-            title(str): 必填，附件标题。
+            title(str): 用户指定的附件标题，例如“标题测试产品”传“测试产品”。未指定时可留空自动命名。
             when_to_send(str): 适用场景，默认留空。
             aliases(str): 别名，逗号分隔，默认留空。
             dir_id(str): 可选，保存目录 ID，留空默认 inbox。

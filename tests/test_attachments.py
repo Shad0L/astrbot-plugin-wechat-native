@@ -946,6 +946,9 @@ async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
     "case",
     [
         "private",
+        "private_video",
+        "private_image",
+        "untitled_video",
         "recent",
         "ambiguous",
         "group",
@@ -978,7 +981,9 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     from test_native_client import VALID_JPEG, VALID_PNG, media_asset
     from test_tool_policy import apply, names
 
-    group = case not in ("private", "recent", "ambiguous")
+    group = case not in (
+        "private", "private_video", "private_image", "untitled_video", "recent", "ambiguous"
+    )
     thread = "team@chatroom" if group else "peer"
     from test_send_video import MP4
 
@@ -1038,6 +1043,13 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     )
     if case in ("recent", "ambiguous"):
         trigger = message(body="保存刚才的图片")
+    requests = {
+        "private_video": "帮我保存视频 标题测试产品",
+        "private_image": "保存图片，标题：测试产品",
+        "untitled_video": "保存这个视频",
+    }
+    if case in requests:
+        trigger["body"] = requests[case]
     ad, q, _, _ = await make_adapter(
         serve,
         tmp_path,
@@ -1180,7 +1192,20 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             )["ok"]
         if case == "wrong_chat":
             original["threadId"] = "other@chatroom"
-        result = json.loads(await plugin.wechat_save_attachment(event, "架构图"))
+        if case in requests:
+            params = dict(dir_id="", summary="测试", version_note="1.0")
+            result = json.loads(await plugin.wechat_save_attachment(event, **params))
+            expected_title = "视频" if case == "untitled_video" else "测试产品"
+            assert result["ok"] and result["title"] == expected_title, result
+            if case == "private_video":
+                initial_reads = reads
+                for _ in range(2):
+                    repeat = json.loads(await plugin.wechat_save_attachment(event, **params))
+                    assert repeat["status"] == "already_saved" and not repeat["retryable"]
+                assert reads == initial_reads
+        else:
+            expected_title = "架构图"
+            result = json.loads(await plugin.wechat_save_attachment(event, "架构图"))
         if check_reply:
             await event.send(status)
             await event.send(MessageChain())
@@ -1217,6 +1242,8 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             return
         assert result["ok"], result
         item = store.get(result["attachment_id"])
+        if case == "private_video":
+            assert len(store.rows()) == 1
         assert item["source_sender"] == original["senderId"] and item["source_time"]
         if case == "transfer_video":
             assert transferred
@@ -1235,9 +1262,8 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             assert "private-link" not in str(archive)
             assert item["archive_type"] == "chat"
         else:
-            assert item["filename"] == (
-                "report.txt" if file else "架构图.mp4" if video else "架构图.png"
-            )
+            suffix = "mp4" if video else "png"
+            assert item["filename"] == ("report.txt" if file else f"{expected_title}.{suffix}")
             assert store.verify(item).read_bytes() == data
             if video:
                 assert item["media_variant"] == ("normal" if case == "normal_video" else "original")

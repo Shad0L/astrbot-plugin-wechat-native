@@ -320,18 +320,22 @@ async def send(ctx, store, v, raw):
         )
 
 
-def claim(ctx, action, i, raw):
+def action_key(ctx, action):
     h = hashlib.sha256(
         json.dumps([ctx.account, ctx.thread, ctx.message_id, action]).encode()
     ).hexdigest()
-    key = "attachment-" + h
+    return "attachment-" + h, h
+
+
+def claim(ctx, action, i, raw):
+    key, param_hash = action_key(ctx, action)
     if not ctx.adapter.state.claim_action(
         ctx.account,
         ctx.thread,
         ctx.message_id,
         action,
         key,
-        h,
+        param_hash,
         i or "",
         raw.get("serverId"),
         ctx.adapter.bot_self_id,
@@ -346,8 +350,22 @@ async def mutate(plugin, ctx, store, name, v, raw):
     ad = ctx.adapter
     if action == "attachment_save":
         v["dir_id"] = v.get("dir_id") or "inbox"
+        v["title"] = (v.get("title") or "").strip()
+        if not v["title"] and admin(ctx):
+            match = re.search(
+                r"(?:^|[\s，,。])标题\s*[:：]?\s*([^\r\n]{1,80})$",
+                (raw.get("body") or "").strip(),
+            )
+            if match:
+                v["title"] = match[1].strip()
         if not admin(ctx) and v["dir_id"] != "inbox":
             raise ToolError("permission_denied")
+        key, _ = action_key(ctx, action)
+        previous = ad.state.action_intent_by_key(key)
+        if previous:
+            if previous["status"] == "accepted":
+                return result(action, "already_saved", message="附件已保存，请勿重复调用。")
+            raise ToolError("needs_review")
     if v.get("dir_id") and not any(d["id"] == v["dir_id"] for d in store.directories()):
         raise ToolError("invalid_request")
     replace = v.pop("replace_file", False)
@@ -374,7 +392,7 @@ async def mutate(plugin, ctx, store, name, v, raw):
             guard()
             p = store.temp()
             limit = store.limit(p)
-            title = v.get("title", "").strip() or "附件"
+            title = v.get("title", "").strip() or ("视频" if item["type"] == 43 else "附件")
             sha = None
             if file_or_image(item):
                 limit = min(limit, await ad.client.file_limit())
