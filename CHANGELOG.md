@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.23 — 2026-12-22
+
+- Add continuous scrolling to PDF previews in the [WeChat Attachment Library](docs/features.md#微信附件库). The Dashboard loads the complete file in chunks and renders nearby pages locally with PDF.js. Previewing a PDF does not call a model.
+- Save standard images from chat and fall back to thumbnails without requesting the original. Quoted image saves in private and group chats now send one result with the saved title on success.
+- Handle missing attachment titles and repeated save requests. When a video save lacks a quote, prompt the user to quote the original message.
+- **Privacy change:** When `attachment_auto_describe` is enabled, images saved from chat are sent to AstrBot’s default model for title and usage suggestions, including images saved to the private inbox. The setting remains off by default.
+- Show progress and results when generating Dashboard drafts for titles, usage notes, aliases and summaries. Strip filename extensions from generated titles. Long PDF drafts use up to 5,000 characters sampled from the first, middle and last pages.
+- Unify Dashboard typography with a 12 px default, improve navigation on small screens and clarify how the private reply switch interacts with the allowlist.
+
 ## 0.4.22 — 2026-12-21
 
 - Send supported images, videos and audio from the [WeChat Attachment Library](docs/features.md#微信附件库) as native WeChat image, video and voice messages. Other attachments still arrive as files. If media validation fails or a size limit is exceeded, `wechat_send_attachment` reports the failure without resending as a file.
