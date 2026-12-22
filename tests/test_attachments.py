@@ -397,6 +397,43 @@ async def test_web_upload_download(tmp_path, monkeypatch):
     assert missing.headers["x-content-type-options"] == "nosniff"
 
 
+@pytest.mark.parametrize("saved", [False, True])
+async def test_panel_image_draft(tmp_path, saved):
+    import base64
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from test_native_client import VALID_PNG
+
+    cfg = SimpleNamespace(
+        attachment_max_mb=1, attachment_quota_mb=2, attachment_auto_describe=False
+    )
+    store = module("attachment_store").AttachmentStore(tmp_path / "bot", cfg)
+    store.open(None, "bot")
+    path = store.temp()
+    path.write_bytes(VALID_PNG)
+    token = store.stage(path, "image.png")
+    params = dict(action="ai_draft", manual=True, dir_id="inbox", upload_id=token)
+    if saved:
+        params["id"] = store.save(dict(title="旧标题"), token)["id"]
+    model = AsyncMock()
+    model.llm_generate.return_value.completion_text = (
+        '{"title":"键盘.PNG","when_to_send":"演示键帽","aliases":["键帽","键盘"],'
+        '"summary":"白色键帽特写"}'
+    )
+    handle = module("attachment_panel").handle
+    draft = (await handle(store, model, cfg, params))["draft"]
+    assert draft["title"] == "键盘"
+    assert draft["when_to_send"] == "演示键帽"
+    assert draft["aliases"] == ["键帽", "键盘"]
+    assert draft["summary"] == "白色键帽特写"
+    assert model.llm_generate.call_args.kwargs["image_urls"] == [
+        "data:image/png;base64," + base64.b64encode(VALID_PNG).decode()
+    ]
+    model.llm_generate.side_effect = TimeoutError
+    assert "reason" in await handle(store, model, cfg, params)
+
+
 async def test_metadata_private_and_public(tmp_path):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -764,6 +801,67 @@ async def test_private_video_retry_requires_new_quote(serve, tmp_path):
         await ad.terminate()
 
 
+async def test_panel_pdf_draft_samples_text_only(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from test_pdf import make_pdf
+
+    cfg = SimpleNamespace(
+        attachment_max_mb=12, attachment_quota_mb=30, attachment_auto_describe=False
+    )
+    store = module("attachment_store").AttachmentStore(tmp_path / "bot", cfg)
+    store.open(None, "bot")
+    model = AsyncMock()
+    model.llm_generate.return_value.completion_text = '{"title":"说明书.pdf"}'
+
+    async def draft(data):
+        path = store.temp()
+        path.write_bytes(data)
+        token = store.stage(path, "manual.pdf")
+        return await module("attachment_panel").handle(
+            store, model, cfg, dict(action="ai_draft", manual=True, dir_id="inbox", upload_id=token)
+        )
+
+    pages = [f"page-{i:02d} " + "x" * 2200 for i in range(51)]
+    assert (await draft(make_pdf(pages)))["draft"]["title"] == "说明书"
+    params = model.llm_generate.call_args.kwargs
+    assert "image_urls" not in params
+    prompt = params["prompt"]
+    sample = json.loads(prompt[prompt.index("{"):])["preview"]
+    assert len(sample) <= 5000
+    assert all(key in sample for key in ("page-00", "page-25", "page-50"))
+    assert "page-01" not in sample
+    assert "reason" in await draft(make_pdf([""]))
+    assert "reason" in await draft(b"x" * (10 * 1024**2 + 1))
+    model.llm_generate.assert_awaited_once()
+
+
+async def test_pdf_preview_chunks(tmp_path):
+    import base64
+    from types import SimpleNamespace
+
+    from test_pdf import make_pdf
+
+    cfg = SimpleNamespace(attachment_max_mb=2, attachment_quota_mb=4)
+    store = module("attachment_store").AttachmentStore(tmp_path / "bot", cfg)
+    store.open(None, "bot")
+    data = make_pdf(["first", "last"]) + b" " * (800 * 1024)
+    path = store.temp()
+    path.write_bytes(data)
+    item = store.save(dict(title="手册"), store.stage(path, "manual.pdf"))
+    v = dict(action="preview", id=item["id"], sha256=item["sha256"], offset=0)
+    handle = module("attachment_panel").handle
+    first = base64.b64decode((await handle(store, None, cfg, v))["data"])
+    assert len(first) == 768 * 1024
+    v["offset"] = len(first)
+    last = base64.b64decode((await handle(store, None, cfg, v))["data"])
+    assert first + last == data
+    with pytest.raises(ValueError):
+        await handle(store, None, cfg, dict(v, sha256="changed"))
+
+
 def test_preview_limits(tmp_path):
     import zipfile
 
@@ -1006,6 +1104,10 @@ async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
         "bad_image",
         "remote_original",
         "private_standard",
+        "private_auto",
+        "group_auto",
+        "named_auto",
+        "failed_auto",
         "downgraded_image",
         "thumbnail_only",
         "revoked",
@@ -1016,14 +1118,15 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     import json
 
     from aiohttp import web
-    from astrbot.api.event import MessageChain
+    from astrbot.api.event import MessageChain, ResultContentType
+    from astrbot.api.provider import LLMResponse
     from test_adapter import make_adapter, message, native_event
     from test_native_client import VALID_JPEG, VALID_PNG, media_asset
     from test_tool_policy import apply, names
 
     group = case not in (
         "private", "private_video", "private_image", "untitled_video", "recent", "ambiguous",
-        "private_standard",
+        "private_standard", "private_auto", "named_auto", "failed_auto",
     )
     thread = "team@chatroom" if group else "peer"
     from test_send_video import MP4
@@ -1091,6 +1194,9 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     }
     if case in requests:
         trigger["body"] = requests[case]
+    auto = case.endswith("_auto")
+    if case == "named_auto":
+        trigger["body"] = "保存图片 标题架构图"
     ad, q, _, _ = await make_adapter(
         serve,
         tmp_path,
@@ -1098,19 +1204,29 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
         enable_attachments=True,
         attachments_dir=str(tmp_path),
         group_reply_style="plain",
+        attachment_auto_describe=auto,
     )
     kv = KV()
     plugin = object.__new__(module("main").WeChatNativePlugin)
     plugin.get_kv_data = kv.get_kv_data
     plugin.put_kv_data = kv.put_kv_data
     tool = "wechat_save_attachment"
+    from unittest.mock import AsyncMock
+
+    plugin.context = AsyncMock()
+    plugin.context.get_current_chat_provider_id.return_value = "default"
+    plugin.context.llm_generate.return_value.completion_text = (
+        '{"title":"复古键盘","when_to_send":"展示键帽","dir_id":"public"}'
+    )
+    if case == "failed_auto":
+        plugin.context.llm_generate.side_effect = TimeoutError
     data = b"report" if file else b"broken" if case == "bad_image" else VALID_PNG
     if video:
         data = MP4 if case != "bad_video" else b"broken"
     reads = 0
     transferred = False
     replies = []
-    check_reply = case in ("remote_original", "thumbnail_only", "private_standard")
+    check_reply = auto or case in ("remote_original", "thumbnail_only", "private_standard")
 
     async def handler(req):
         if req.path.endswith("/sends"):
@@ -1229,7 +1345,21 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
         event.role = "admin"
         assert tool in names(apply(event))
         if check_reply:
+            if not group:
+                await plugin.scope_wechat_tools(event, apply(event))
             if case == "private_standard":
+                for notice in ("我再尝试保存这张图片，标题先用“图片”。", "稍等，正在归档。"):
+                    progress = event.plain_result(notice)
+                    event.set_result(progress.set_result_content_type(ResultContentType.LLM_RESULT))
+                    await plugin.suppress_image_save_progress(event)
+                    assert not event.get_result().chain
+                    assert not event.is_stopped()
+                await plugin.mark_image_save_response(event, LLMResponse(role="assistant"))
+                question = event.plain_result("请确认要保存哪张图片。")
+                event.set_result(question.set_result_content_type(ResultContentType.LLM_RESULT))
+                await plugin.suppress_image_save_progress(event)
+                assert event.get_result().get_plain_text() == "请确认要保存哪张图片。"
+                event.clear_result()
                 await plugin.scope_wechat_tools(event, apply(event))
                 await event.send(MessageChain().message("我来保存这张图片，标题设为“架构图”。"))
                 assert not replies
@@ -1248,7 +1378,24 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             )["ok"]
         if case == "wrong_chat":
             original["threadId"] = "other@chatroom"
-        if case in requests:
+        if check_reply:
+            await plugin.scope_wechat_tools(event, apply(event))
+            await event.send(MessageChain().message("稍等，我先检查一下。"))
+            assert not replies
+        if auto:
+            import base64
+
+            title = "架构图" if case == "named_auto" else "图片"
+            result = json.loads(await plugin.wechat_save_attachment(event, title))
+            plugin.context.llm_generate.assert_awaited_once()
+            kwargs = plugin.context.llm_generate.call_args.kwargs
+            assert kwargs["chat_provider_id"] == "default"
+            encoded = base64.b64encode(data).decode()
+            assert kwargs["image_urls"] == ["data:image/png;base64," + encoded]
+            expected_title = title if case in ("named_auto", "failed_auto") else "复古键盘"
+            assert result["title"] == expected_title
+            assert result["when_to_send"] == ("" if case == "failed_auto" else "展示键帽")
+        elif case in requests:
             params = dict(dir_id="", summary="测试", version_note="1.0")
             result = json.loads(await plugin.wechat_save_attachment(event, **params))
             expected_title = "视频" if case == "untitled_video" else "测试产品"
@@ -1263,19 +1410,31 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             expected_title = "架构图"
             result = json.loads(await plugin.wechat_save_attachment(event, "架构图"))
         if check_reply:
+            expected = f"保存成功，标题：{expected_title}" if result["ok"] else "保存失败"
+            assert replies == [expected]
+            if result["ok"]:
+                await plugin.wechat_save_attachment(event, "重复保存")
             await event.send(status)
             await event.send(MessageChain())
             text_reply = "图片已保存到待整理" if result["ok"] else "未能取得原图，未保存"
             if result["ok"]:
-                await event.send(MessageChain().message(text_reply))
+                await plugin.mark_image_save_response(event, LLMResponse(role="assistant"))
+                reply = event.plain_result(text_reply)
+                event.set_result(reply.set_result_content_type(ResultContentType.LLM_RESULT))
+                await plugin.suppress_image_save_progress(event)
+                await event.send(event.get_result())
             else:
                 reply = event.plain_result("未能取得原图，").message("未保存")
                 event.set_result(reply)
                 for part in reply.chain:
                     await event.send(reply.derive([part]))
             await event.send(MessageChain().message(text_reply))
-            assert replies == [text_reply]
+            assert replies == [expected]
         store = await module("attachment_store").library(kv, ad.native_config, ad.meta().id)
+        if not auto:
+            plugin.context.llm_generate.assert_not_awaited()
+        else:
+            plugin.context.llm_generate.assert_awaited_once()
         if case in ("remote_original", "downgraded_image", "thumbnail_only"):
             assert transferred
         if case in ("downgraded_image", "thumbnail_only"):

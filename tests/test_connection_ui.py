@@ -24,13 +24,14 @@ def page(browser):
     page = browser.new_page(viewport={"width": 420, "height": 640})
 
     def asset(route):
-        name = Path(urlsplit(route.request.url).path).name or "index.html"
-        path = VIEW / name
-        if not path.is_file():
+        name = urlsplit(route.request.url).path.removeprefix("/connection/") or "index.html"
+        path = (VIEW / name).resolve()
+        if not path.is_relative_to(VIEW) or not path.is_file():
             route.fulfill(status=404, body="not found")
         else:
             mime = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
-            route.fulfill(path=path, content_type=mime[path.suffix])
+            mime.update({".mjs": "text/javascript", ".wasm": "application/wasm"})
+            route.fulfill(path=path, content_type=mime.get(path.suffix, "application/octet-stream"))
 
     page.route("http://plugin.test/**", asset)
     yield page
@@ -1377,6 +1378,140 @@ def test_attachment_audio_preview(page):
     root.locator("dialog audio[controls][src]").wait_for()
     root.get_by_role("button", name="关闭", exact=True).click()
     expect(root.locator("dialog")).to_have_count(0)
+
+
+@pytest.mark.parametrize("chunk_size", [256, 768 * 1024])
+def test_attachment_pdf_preview(page, chunk_size):
+    import base64
+
+    from test_pdf import make_pdf
+
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    pdf = make_pdf(["Manual", "Keyboard", "End"])
+    page.evaluate(
+        """([encoded,chunkSize]) => {
+          window.actions=[];
+          const item={id:"pdf",dir_id:"inbox",title:"手册",filename:"guide.pdf",ext:"pdf",
+            sha256:"hash",aliases:[],status:"active",byte_size:atob(encoded).length};
+          window.AstrBotPluginView.apiPost=async (_,v)=>{
+            actions.push(v.action);
+            if(v.action==="preview")
+              return {ok:true,data:btoa(atob(encoded).slice(v.offset,v.offset+chunkSize))};
+            return {ok:true,stats:{used:3,quota:10240,max:1024,logical:3},
+              directories:[{id:"inbox",name:"待整理",visibility:"admin_only",targets:[]}],
+              items:[item]};
+          };
+          window.AstrBotPluginView.download=async (_,v)=>window.downloaded=v.attachment_id;
+        }""",
+        [base64.b64encode(pdf).decode(), chunk_size],
+    )
+    page.set_default_timeout(4000)
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    root.locator(".att-row").click()
+    show = root.get_by_role("button", name="查看 PDF")
+    show.click()
+    dlg = root.locator("dialog[open]")
+    canvas = dlg.locator("canvas")
+    expect(canvas).to_have_attribute("aria-label", "第 1 页，共 3 页")
+    initial = canvas.bounding_box()["width"]
+    dlg.get_by_role("button", name="放大").click()
+    page.wait_for_function(
+        "w=>document.querySelector('dialog canvas').getBoundingClientRect().width>w", arg=initial
+    )
+    dlg.get_by_role("button", name="适应宽度").click()
+    dlg.get_by_role("button", name="下一页").click()
+    expect(canvas).to_have_attribute("aria-label", "第 2 页，共 3 页")
+    number = dlg.get_by_label("页码")
+    number.fill("3")
+    number.press("Enter")
+    expect(canvas).to_have_attribute("aria-label", "第 3 页，共 3 页")
+    search = dlg.get_by_label("搜索文档")
+    search.fill("Keyboard")
+    search.press("Enter")
+    expect(canvas).to_have_attribute("aria-label", "第 2 页，共 3 页")
+    assert dlg.evaluate("el=>el.scrollWidth<=el.clientWidth")
+    expect(dlg.get_by_text("生成描述草稿")).to_have_count(0)
+    dlg.get_by_role("button", name="下载原件").click()
+    assert page.evaluate("window.downloaded") == "pdf"
+    page.keyboard.press("Escape")
+    expect(dlg).to_have_count(0)
+    show.click()
+    expect(canvas).to_have_attribute("aria-label", "第 1 页，共 3 页")
+    expect(search).to_have_value("")
+    assert page.evaluate("!actions.includes('ai_draft')")
+    page.keyboard.press("Escape")
+    page.evaluate("""() => {
+      window.AstrBotPluginView.apiPost=()=>new Promise(resolve=>window.latePdf=resolve);
+    }""")
+    show.click()
+    page.wait_for_function("!!window.latePdf")
+    page.keyboard.press("Escape")
+    page.evaluate("""() => {
+      window.latePdf({ok:true,data:btoa('bad')});
+      window.AstrBotPluginView.apiPost=async ()=>({ok:false,reason:'原件已更换'});
+    }""")
+    show.click()
+    expect(dlg).to_contain_text("无法预览")
+    expect(dlg.get_by_role("button", name="下载原件")).to_be_enabled()
+    expect(canvas).to_have_count(0)
+    page.keyboard.press("Escape")
+    page.evaluate(
+        """n => {
+          window.AstrBotPluginView.apiPost=async ()=>({ok:true,data:btoa("x".repeat(n))});
+        }""",
+        len(pdf),
+    )
+    show.click()
+    expect(dlg).to_contain_text("无法预览")
+    expect(dlg.get_by_role("button", name="下载原件")).to_be_enabled()
+
+
+def test_attachment_draft_feedback(page):
+    open_view(page, [{"id": "native-1"}])
+    start_check(page)
+    complete(page, {"state": "connected", "wechat_online": True})
+    page.evaluate("""() => {
+      const item={id:"a",dir_id:"inbox",title:"旧标题",filename:"img.png",ext:"png",
+        aliases:[],status:"active",byte_size:3,version_note:"v2"};
+      window.AstrBotPluginView.apiPost=async (_,v)=>{
+        if(v.action==="ai_draft")return new Promise(resolve=>window.finishDraft=resolve);
+        if(v.action==="update") Object.assign(item,v);
+        return {ok:true,stats:{used:3,quota:1024,max:1024,logical:3},
+          directories:[{id:"inbox",name:"待整理",visibility:"admin_only",targets:[]}],
+          items:[item]};
+      };
+    }""")
+    page.click("#attachments-tab")
+    root = page.locator("#attachments-view")
+    root.locator(".att-row").click()
+    generate = root.get_by_role("button", name="生成描述草稿")
+    toast = root.locator("#attachment-toast")
+    generate.click()
+    expect(toast).to_have_text("正在生成描述草稿…", timeout=1000)
+    expect(generate).to_be_disabled()
+    literal = '<img id="injected">'
+    page.evaluate("""s=>window.finishDraft({ok:true,draft:{
+      title:s,when_to_send:s,aliases:[s],summary:s}})""", literal)
+    expect(toast).to_contain_text("草稿已生成")
+    expect(generate).to_be_enabled()
+    generate.click()
+    page.evaluate("s=>window.finishDraft({ok:true,draft:{title:s}})", literal)
+    expect(toast).to_contain_text("仅生成部分字段")
+    generate.click()
+    page.evaluate("window.finishDraft({ok:false,reason:'生成失败'})")
+    expect(toast).to_contain_text("生成失败")
+    root.get_by_role("button", name="保存修改").click()
+    expect(toast).to_have_text("附件修改已保存")
+    root.get_by_role("button", name="返回列表").click()
+    root.locator(".att-row").click()
+    for name in ("title", "when_to_send", "summary"):
+        expect(root.locator(f'[name="{name}"]')).to_have_value(literal)
+    expect(root.locator(".chip")).to_contain_text(literal)
+    expect(root.locator('[name="version_note"]')).to_have_value("v2")
+    expect(page.locator("#injected")).to_have_count(0)
 
 
 def test_attachment_editor(page):

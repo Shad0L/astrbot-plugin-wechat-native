@@ -5,7 +5,7 @@ import base64
 
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import Image
-from astrbot.api.provider import ProviderRequest
+from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.api.star import Context, Star
 from astrbot.core.agent.message import TextPart
 
@@ -611,8 +611,7 @@ class WeChatNativePlugin(Star):
             event, req, owner_module=__name__, scope=ALL_WECHAT_TOOLS - DIRECT_SEND_TOOLS
         )
         if (
-            isinstance(event, WeChatNativeEvent)
-            and event.is_private_chat()
+            is_native_event(event)
             and has_plugin_tool(req, "wechat_save_attachment", __name__)
         ):
             attachment_tools.prepare_image_save(event)
@@ -711,7 +710,7 @@ class WeChatNativePlugin(Star):
     ) -> str:
         """仅在 AstrBot 管理员明确要求时保存引用的图片、文件、视频、语音、文本或合并转发的聊天记录。
         群聊须引用原消息并真实 @机器人，只存入待整理（inbox）。
-        保存附件时直接调用，不预告进度。只用一句话说明最终结果，若保存了标准图须说明。
+        保存附件时直接调用，不预告进度。引用图片保存后插件会直接回复结果，无需再回复。
         私聊无引用时仅可保存本人 5 分钟内唯一的图片或文件。默认私有，仅明确授权时指定其他目录。
         保存视频必须在当前消息中引用原视频。追问或重试时若缺少引用，请用户重新引用，不调用工具。
         引用中的 [视频]、[图片] 由工具读取原件，无需链接，不要把占位符或保存请求写入摘要。
@@ -974,6 +973,27 @@ class WeChatNativePlugin(Star):
         if outcome["status"] != "accepted":
             await event.send(MessageChain().message(outcome["message"]))
         event.stop_event()
+
+    @filter.on_llm_response()
+    async def mark_image_save_response(self, event: AstrMessageEvent, resp: LLMResponse):
+        """AstrBot calls this before yielding a reply without tool calls."""
+        if is_native_event(event) and event.get_extra("wechat_native_image_save_pending"):
+            event.set_extra("wechat_native_image_save_final", not resp.tools_call_name)
+
+    @filter.on_decorating_result()
+    async def suppress_image_save_progress(self, event: AstrMessageEvent):
+        """Drop only the progress message before TTS, keeping the tool loop running."""
+        if (
+            is_native_event(event)
+            and event.get_extra("wechat_native_image_save_pending")
+            and (
+                event.get_extra("wechat_native_image_save_receipt")
+                or not event.get_extra("wechat_native_image_save_final")
+            )
+        ):
+            result = event.get_result()
+            if result and result.is_llm_result() and result.chain:
+                result.chain.clear()
 
     @filter.on_decorating_result()
     async def suppress_post_sticker_reply(self, event: AstrMessageEvent):

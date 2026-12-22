@@ -481,6 +481,20 @@ class WeChatNativeEvent(AstrMessageEvent):
             "needs_review",
         }
 
+    def is_image_save_progress(self, message: MessageChain) -> bool:
+        return bool(
+            self.get_extra("wechat_native_image_save_pending")
+            and not self.get_extra("wechat_native_image_save_final")
+            and not self.get_extra("wechat_native_image_save")
+            and message.chain
+            and all(isinstance(part, Plain) for part in message.chain)
+            and re.fullmatch(
+                r"我(?:来|先|这就|现在|再)?(?:尝试|试着)?(?:帮你)?保存(?:这张)?图片[，,]?"
+                r"(?:标题(?:设为|先用|为)[“「][^”」\n]+[”」])?[。！!]?",
+                message.get_plain_text().strip(),
+            )
+        )
+
     async def send(self, message: MessageChain) -> None:
         if self.adapter.stopped:
             raise RuntimeError("WeChat Native 已停止")
@@ -505,24 +519,20 @@ class WeChatNativeEvent(AstrMessageEvent):
             return
         if status in {"needs_review", "failed", "partial"}:
             raise RuntimeError("此消息的回复需人工检查，禁止自动重发")
-        pending_save = self.get_extra("wechat_native_image_save_pending")
-        if (
-            pending_save
-            and not self.get_extra("wechat_native_image_save")
-            and all(isinstance(part, Plain) for part in message.chain)
-            and re.fullmatch(
-                r"我(?:来|先|这就|现在)(?:帮你)?保存(?:这张)?图片[，,]?"
-                r"(?:标题(?:设为|先用|为)[“「][^”」\n]+[”」])?[。！!]?",
-                message.get_plain_text().strip(),
-            )
-        ):
+        if self.get_extra("wechat_native_quoted_image_save"):
+            receipt = self.get_extra("wechat_native_image_save_receipt")
+            if message is not receipt and (
+                receipt or not self.get_extra("wechat_native_image_save_final")
+            ):
+                return
+        if self.is_image_save_progress(message):
             return
         if (
             message.type == "tool_call"
             and "wechat_save_attachment" in message.get_plain_text()
             and raw
             and (
-                pending_save
+                self.get_extra("wechat_native_image_save_pending")
                 or (
                     has_real_mention(raw)
                     and isinstance(raw.get("quote"), dict)

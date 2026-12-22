@@ -40,9 +40,12 @@ def prepare_image_save(event):
     body = raw.get("body") or ""
     if "保存" in body and (
         (isinstance(quote, dict) and quote.get("type") == 3)
-        or (quote is None and "图片" in body)
+        or (event.is_private_chat() and quote is None and "图片" in body)
     ):
         event.set_extra("wechat_native_image_save_pending", True)
+        event.set_extra("wechat_native_image_save_final", False)
+        if quote is not None:
+            event.set_extra("wechat_native_quoted_image_save", True)
 
 
 def admin(ctx):
@@ -366,7 +369,7 @@ async def mutate(plugin, ctx, store, name, v, raw):
             raise ToolError("invalid_request", "quote_required")
         v["dir_id"] = v.get("dir_id") or "inbox"
         v["title"] = (v.get("title") or "").strip()
-        if not v["title"] and admin(ctx):
+        if v["title"] in ("", "图片", "照片", "附件"):
             match = re.search(
                 r"(?:^|[\s，,。])标题\s*[:：]?\s*([^\r\n]{1,80})$",
                 (raw.get("body") or "").strip(),
@@ -464,13 +467,24 @@ async def mutate(plugin, ctx, store, name, v, raw):
             if not replace:
                 from .attachment_panel import describe
 
+                auto = ad.native_config.attachment_auto_describe
+                image = item["type"] == 3
+                if auto and image:
+                    await still_current(ctx, item)
+                    await still_current(ctx, raw)
+                    guard()
                 meta = await describe(
                     plugin.context if hasattr(plugin, "context") else None,
                     store,
                     token,
                     v.get("dir_id", "inbox"),
-                    ad.native_config.attachment_auto_describe,
+                    auto,
+                    chat_image=data if auto and image else None,
                 )
+                if auto and image and v["title"] in ("", "图片", "照片", "附件"):
+                    if not re.search(r"标题\s*[:：]?\s*\S", raw.get("body") or ""):
+                        v["title"] = meta["title"]
+                        v["filename"] = f"{meta['title']}.{suffix}"
                 for k, value in meta.items():
                     if not v.get(k):
                         v[k] = value
@@ -521,6 +535,7 @@ async def mutate(plugin, ctx, store, name, v, raw):
 async def run(plugin, event, name, **v):
     from .adapter import track_send_task
 
+    reply_to_image = False
     try:
         ctx = authorize(event, name)
         raw = event.message_obj.raw_message
@@ -532,6 +547,7 @@ async def run(plugin, event, name, **v):
             )
         ):
             event.set_extra("wechat_native_image_save", True)
+            reply_to_image = event.get_extra("wechat_native_quoted_image_save")
         async with track_send_task(ctx.adapter):
             store = await library(plugin, ctx.adapter.native_config, ctx.adapter.meta().id)
             authorize(event, name)
@@ -541,7 +557,6 @@ async def run(plugin, event, name, **v):
                 out = await send(ctx, store, v, raw)
             else:
                 out = await mutate(plugin, ctx, store, name, v, raw)
-            return encode(out)
     except ToolError as err:
         out = result(name, err.status)
         if err.status == "stale_reference":
@@ -557,8 +572,16 @@ async def run(plugin, event, name, **v):
                 "本条消息未引用原件，无法确定要保存的附件。视频必须引用原消息。"
                 "请长按原件选择「引用」，再发送保存指令。无需更换标题，请勿重试本条请求。"
             )
-        return encode(out)
     except Exception:
-        return encode(
-            result(name, "not_available", message="附件不可用，请核对文件、版本、权限与附件库。")
-        )
+        out = result(name, "not_available", message="附件不可用，请核对文件、版本、权限与附件库。")
+    if reply_to_image and not event.get_extra("wechat_native_image_save_receipt"):
+        if out["status"] == "success" or not out["ok"]:
+            text = f"保存成功，标题：{out['title']}" if out["ok"] else "保存失败"
+            receipt = MessageChain().message(text)
+            event.set_extra("wechat_native_image_save_receipt", receipt)
+            try:
+                await event.send(receipt)
+            except Exception:
+                # The attachment action has finished. Never resubmit it on a send failure.
+                out["reply_status"] = "needs_review"
+    return encode(out)

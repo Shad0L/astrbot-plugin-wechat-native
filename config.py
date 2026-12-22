@@ -237,8 +237,8 @@ CONFIG_METADATA: dict[str, dict[str, object]] = {
         "type": "bool",
         "description": "自动生成附件标题和用途",
         "hint": (
-            "启用附件库后生效。会将文件名和部分内容发送给 AstrBot 默认对话模型。"
-            "仅管理员可见的目录（含待整理）跳过自动识别。"
+            "开启后，私聊和群聊保存的图片（含待整理）会发送给 AstrBot 默认对话模型识别。"
+            "其他附件仅在非私有目录发送文件名和部分内容。"
         ),
     },
     "enable_media": {

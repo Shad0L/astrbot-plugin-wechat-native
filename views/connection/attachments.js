@@ -295,7 +295,7 @@ export function createAttachments(bridge,select) {
     toast.id="attachment-toast";
     toast.setAttribute("role","status");
     toast.hidden=true;
-    let toastTimer;
+    let toastTimer, draftRequest=0;
     root.append(notice,volume,layout,toast);
     let data,selected="",folder="",revision=0;
     const dir=id=>data.directories.find(d=>d.id===id);
@@ -307,7 +307,7 @@ export function createAttachments(bridge,select) {
       if(inline)inline.textContent=message;
       else if(message)notify(message,true);
     }
-    async function call(action,params={}) {
+    async function call(action,params={},onError=error) {
       if(!valid())return;
       try {
         const res=await bridge.apiPost(endpoint,{...params,bot_id,action});
@@ -315,8 +315,8 @@ export function createAttachments(bridge,select) {
         // AstrBot's PluginViewFrame unwraps a top-level data field.
         if(action==="preview" && typeof res==="string")return {ok:true,data:res};
         if(res?.ok)return res;
-        error(res?.reason||"操作未完成，请刷新核对。");
-      } catch {error("附件库不可用，请检查是否启用附件库及管理员权限。");}
+        onError(res?.reason||"操作未完成，请刷新核对。");
+      } catch {onError("附件库不可用，请检查是否启用附件库及管理员权限。");}
     }
     function modal(title) {
       const dlg=el("dialog"),body=group("dlg-body");
@@ -385,15 +385,16 @@ export function createAttachments(bridge,select) {
       if(res.id && !action.startsWith("dir_"))selected=res.id;
       await load();
     }
-    function notify(message,failed=false){
+    function notify(message,failed=false,loading=false){
       if(!valid())return;
       const host=root.querySelector("dialog[open]")||root;
       if(toast.parentElement!==host)host.append(toast);
       toast.classList.toggle("failed",failed);
+      toast.dataset.state=loading?"loading":failed?"error":"success";
       toast.textContent=message;
       clearTimeout(toastTimer);
       toast.hidden=false;
-      toastTimer=setTimeout(()=>{toast.hidden=true;},2200);
+      if(!loading)toastTimer=setTimeout(()=>{toast.hidden=true;},2200);
     }
     function render() {
       const d=dir(folder);
@@ -555,6 +556,25 @@ export function createAttachments(bridge,select) {
     }
     async function openPreview(a) {
       const {dlg,body}=modal(a.title);
+      if(a.ext==="pdf"){
+        dlg.classList.add("wide","pdf-reader");
+        const progress=el("p","正在加载 PDF…","field-hint");
+        body.append(progress);
+        const download=button("下载原件",()=>downloadAttachment(a),"btn btn-sm","download");
+        dlg.append(group("dlg-foot",download));
+        try {
+          const {openPdf}=await import("./pdf-preview.js");
+          if(!dlg.open||!valid())return;
+          await openPdf(dlg,body,a.byte_size,async offset=>{
+            const res=await call("preview",{id:a.id,sha256:a.sha256,offset});
+            if(!dlg.open||!valid()||!res?.data)throw new Error();
+            return Uint8Array.from(atob(res.data),c=>c.charCodeAt(0));
+          });
+        } catch {
+          if(dlg.open)progress.textContent="PDF 无法预览，请下载原件。";
+        }
+        return;
+      }
       async function loadPreview() {
         const progress=el("p","正在校验原件…","field-hint");
         body.replaceChildren(progress);
@@ -624,7 +644,8 @@ export function createAttachments(bridge,select) {
     function editor(parent,a,token,dlg) {
       const editing=!token;
       const form=group(editing?"insp-body":"form-grid");
-      const previewLabel={chat:"查看对话",video:"播放视频",audio:"播放语音",image:"查看图片"}[category(a)];
+      const previewLabel=a.ext==="pdf"?"查看 PDF":
+        {chat:"查看对话",video:"播放视频",audio:"播放语音",image:"查看图片"}[category(a)];
       if(editing&&previewLabel)form.append(button(previewLabel,()=>openPreview(a),"btn btn-soft"));
       const active=field(form,"启用附件","status",a.status==="active","checkbox");
       const stateText=active.nextElementSibling;
@@ -665,7 +686,10 @@ export function createAttachments(bridge,select) {
       const when=field(form,"适用场景","when_to_send",a.when_to_send,"textarea",300);
       when.placeholder="描述什么问题下适合发送";
       const generate=button("生成描述草稿",()=>draft(true),"btn btn-sm btn-soft","edit");
-      when.parentElement.before(group("af-row",generate,el("small","文件名与预览片段将发给默认对话模型。","field-hint")));
+      const disclosure=a.ext==="pdf"?"PDF 限 10 MiB，默认模型仅接收文件名和最多 3 页的文字抽样（共 5000 字符以内）。":
+        category(a)==="image"?"图片原件将发给默认对话模型，限 10 MiB。":"文件名与预览片段将发给默认对话模型。";
+      const hint=el("small",disclosure,"field-hint");
+      when.parentElement.before(group("af-row",generate,hint));
       let stem;
       if(editing){
         stem=field(form,"微信展示文件名（扩展名只读）","stem",a.filename.slice(0,-a.ext.length-1),"text",119-a.ext.length);
@@ -678,16 +702,31 @@ export function createAttachments(bridge,select) {
       const summary=field(form,"内容概览","summary",a.summary,"textarea",400);
 
       async function draft(manual) {
-        const res=await call("ai_draft",{id:a.id,upload_id:token,dir_id:folderInput.value,manual});
-        if(!res||!form.isConnected)return;
+        if(generate.disabled)return;
+        const request=++draftRequest;
+        generate.disabled=true;
+        notify("正在生成描述草稿…",false,true);
+        let failure="草稿生成失败，请重试。";
+        const res=await call("ai_draft",{id:a.id,upload_id:token,dir_id:folderInput.value,manual},
+          message=>{failure=message;});
+        generate.disabled=false;
+        if(request!==draftRequest)return;
+        if(!form.isConnected||!valid()){
+          if(toast.dataset.state==="loading")toast.hidden=true;
+          return;
+        }
+        if(!res?.draft)return notify(failure,true);
         const m=res.draft;
-        title.value=m.title;
-        version.value=m.version_note;
-        if(m.aliases)aliases.set(m.aliases);
+        if(!m.title&&!m.when_to_send&&!m.aliases?.length&&!m.summary)return notify(failure,true);
+        if(m.title)title.value=m.title;
+        if(m.version_note)version.value=m.version_note;
+        if(m.aliases?.length)aliases.set(m.aliases);
         if(m.when_to_send)when.value=m.when_to_send;
         if(m.summary)summary.value=m.summary;
         for(const f of [title,version,when,summary])f.dispatchEvent(new Event("input",{bubbles:true}));
-        form.append(el("small","请核对草稿。已发送的数据无法撤回。"+(m.suggested_dir_id?"建议目录："+dir(m.suggested_dir_id)?.name:"")));
+        hint.textContent=disclosure+(m.suggested_dir_id?"建议目录："+dir(m.suggested_dir_id)?.name:"");
+        const complete=m.title&&m.when_to_send&&m.aliases?.length&&m.summary;
+        notify(complete?"描述草稿已生成，请核对后保存。":"仅生成部分字段，请核对并补充。");
       }
 
       if(editing)form.append(attachmentStats(a,call));
@@ -726,7 +765,7 @@ export function createAttachments(bridge,select) {
       const auto=el("input"), privacy=el("label","","privacy-row");
       auto.type="checkbox";auto.name="auto";auto.checked=!!data.auto;
       privacy.append(auto,group("",el("strong","选文件后自动调用 AstrBot 默认模型生成描述草稿"),
-        el("small","开启后会发送文件名和受限预览片段，不含聊天记录和权限列表。仅管理员可见的目录跳过自动分析。")));
+        el("small","开启后会发送图片原件或文件名和受限预览片段。仅管理员可见的目录跳过自动分析。")));
       if(a)body.append(group("inline-banner info","保留附件 ID 和目录权限。原件版本将从 #"+a.file_revision+" 升至 #"+(a.file_revision+1)+"。"));
       body.append(privacy,info);
       const zone=el("label","","dropzone"), file=el("input");
@@ -790,7 +829,8 @@ export function createAttachments(bridge,select) {
             foot.append(button("确认替换",()=>save("replace_file",{id:a.id,upload_id:token,version_note:version.value},dlg),"btn btn-primary"));
           } else {
             const fields=el("div");stage.append(fields);
-            const draft=editor(fields,{...res.draft,aliases:[],dir_id:target,status:"active"},token,dlg);
+            const ext=(res.filename||f.name).split(".").pop().toLowerCase();
+            const draft=editor(fields,{...res.draft,ext,aliases:[],dir_id:target,status:"active"},token,dlg);
             if(auto.checked && dir(target).visibility!=="admin_only")await draft(!data.auto);
           }
         } catch {if(seq===sequence){stage.replaceChildren();error("上传未完成，请检查面板连接和服务端上传限制。");}}
