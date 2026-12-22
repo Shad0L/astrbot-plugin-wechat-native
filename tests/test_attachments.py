@@ -532,6 +532,11 @@ async def test_group_tool_gate(serve, tmp_path, mode):
         assert "wechat_save_attachment" not in names(apply(event))
         raw["mentions"]["state"] = "known"
         assert ("wechat_save_attachment" in names(apply(event))) == (mode != "disabled")
+        raw["mentions"] = {"state": "known", "self": False}
+        raw["quote"] = dict(type=3, senderId="bot", serverId="899")
+        assert ("wechat_save_attachment" in names(apply(event))) == (mode != "disabled")
+        raw["quote"] = dict(type=3, senderId="other", serverId="899")
+        assert "wechat_save_attachment" not in names(apply(event))
         ad.native_config = replace(ad.native_config, allowed_groups=frozenset(["other@chatroom"]))
         assert not set(names(apply(event))) & tools
     finally:

@@ -8,7 +8,7 @@ from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import Platform
 from astrbot.core.agent.tool import ToolSet
 
-from .event import WeChatNativeEvent, session_id, session_target
+from .event import WeChatNativeEvent, is_group_addressed, session_id, session_target
 from .native_client import NativeAPIError, SendError, valid_message_page
 
 try:
@@ -398,11 +398,8 @@ def context(
             cfg.allowed_groups and thread not in cfg.allowed_groups
         ):
             raise ToolError("permission_denied")
-        mentions = raw.get("mentions")
-        if cfg.group_reply_mode == "mention" and not (
-            isinstance(mentions, dict)
-            and mentions.get("state") == "known"
-            and mentions.get("self") is True
+        if cfg.group_reply_mode == "mention" and not is_group_addressed(
+            raw, adapter.bot_self_id
         ):
             raise ToolError("permission_denied")
     elif not cfg.enable_private_reply or (cfg.allowed_users and sender not in cfg.allowed_users):

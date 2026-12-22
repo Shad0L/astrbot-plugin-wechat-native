@@ -10,7 +10,7 @@ from astrbot.api.event import MessageChain
 
 from .attachment_store import library
 from .config import MAX_IMAGE_BYTES, MAX_VOICE_BYTES
-from .event import has_real_mention, message_timestamp
+from .event import has_real_mention, is_group_addressed, message_timestamp
 from .native_client import MediaError, valid_message_page, validate_image_bytes
 from .tool_support import (
     TOOL_RESULT_MAX_BYTES,
@@ -79,7 +79,10 @@ def allowed(ctx, name):
     if (
         ctx.thread.endswith("@chatroom")
         and cfg.group_reply_mode == "probability"
-        and not (ctx.event.is_wake or has_real_mention(ctx.event.message_obj.raw_message))
+        and not (
+            ctx.event.is_wake
+            or is_group_addressed(ctx.event.message_obj.raw_message, ctx.adapter.bot_self_id)
+        )
     ):
         return False
     if not cfg.enable_attachments or ctx.thread.endswith("@im.chatroom"):
@@ -91,7 +94,7 @@ def allowed(ctx, name):
             or (
                 ctx.thread.endswith("@chatroom")
                 and ctx.event.is_admin() is True
-                and has_real_mention(raw)
+                and is_group_addressed(raw, ctx.adapter.bot_self_id)
                 and raw.get("type") == 49
                 and raw.get("appMessageType") == 57
                 and savable(raw.get("quote"))

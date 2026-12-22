@@ -1018,3 +1018,306 @@ async def test_expired_or_recalled_quoted_image_obeys_quote_protection(
         assert adapter.state.message_status("m1") == ("replied" if expected_reply else "no_reply")
     finally:
         await adapter.terminate()
+
+
+@pytest.mark.parametrize("mode", ["mention", "all", "probability", "disabled"])
+@pytest.mark.parametrize(
+    "mentions",
+    [
+        {"state": "known", "self": False, "all": False, "userIds": []},
+        {"state": "known", "self": False},
+    ],
+)
+async def test_group_direct_quote_of_bot_addressed_in_non_disabled_modes(
+    serve, tmp_path, mode, mentions
+):
+    from astrbot.api.message_components import At, Plain, Reply
+
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="再解释一下",
+        mentions=mentions,
+        quote={
+            "serverId": "899",
+            "senderId": "bot",
+            "type": 1,
+            "state": "embedded",
+            "embeddedText": "机器人之前的话",
+        },
+    )
+    adapter, queue, _, _ = await make_adapter(serve, tmp_path, msg, group_reply_mode=mode)
+    try:
+        await adapter.process_native_event(native_event(msg))
+        if mode == "disabled":
+            assert queue.empty()
+        else:
+            event = queue.get_nowait()
+            components = event.get_messages()
+            assert [type(c) for c in components] == [At, Reply, Plain]
+            assert components[0].qq == "bot"
+            assert components[1].message_str == "机器人之前的话"
+            assert event.message_str == "再解释一下"
+    finally:
+        await adapter.terminate()
+
+
+async def test_group_direct_quote_of_bot_respects_allowed_groups(serve, tmp_path):
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="再解释一下",
+        mentions={"state": "known", "self": False},
+        quote={
+            "serverId": "899",
+            "senderId": "bot",
+            "type": 1,
+            "state": "embedded",
+            "embeddedText": "机器人之前的话",
+        },
+    )
+    adapter, queue, _, _ = await make_adapter(
+        serve, tmp_path, msg, group_reply_mode="mention", allowed_groups=["other@chatroom"]
+    )
+    try:
+        await adapter.process_native_event(native_event(msg))
+        assert queue.empty()
+    finally:
+        await adapter.terminate()
+
+
+@pytest.mark.parametrize("mode", ["mention", "probability"])
+@pytest.mark.parametrize("quote_sender", ["other", None])
+async def test_group_quote_of_non_bot_without_mention_stays_unaddressed(
+    serve, tmp_path, mode, quote_sender
+):
+    from astrbot.api.message_components import At
+
+    quote = {
+        "serverId": "899",
+        "type": 1,
+        "state": "embedded",
+        "embeddedText": "别人的话",
+    }
+    if quote_sender is not None:
+        quote["senderId"] = quote_sender
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="同意",
+        mentions={"state": "known", "self": False},
+        quote=quote,
+    )
+    adapter, queue, _, _ = await make_adapter(serve, tmp_path, msg, group_reply_mode=mode)
+    try:
+        await adapter.process_native_event(native_event(msg))
+        if mode == "mention":
+            assert queue.empty()
+        else:
+            event = queue.get_nowait()
+            assert not any(isinstance(c, At) for c in event.get_messages())
+    finally:
+        await adapter.terminate()
+
+
+async def test_group_nested_quote_of_bot_keeps_other_mention_text(serve, tmp_path):
+    from astrbot.api.message_components import At, Plain, Reply
+
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="@other\u2005你也看看",
+        mentions={"state": "known", "self": False},
+        quote={
+            "serverId": "899",
+            "senderId": "bot",
+            "type": 49,
+            "appMessageType": 57,
+            "state": "unsupported",
+            "embeddedText": "机器人的引用回复",
+        },
+    )
+    adapter, queue, _, _ = await make_adapter(serve, tmp_path, msg, group_reply_mode="mention")
+    try:
+        await adapter.process_native_event(native_event(msg))
+        event = queue.get_nowait()
+        components = event.get_messages()
+        assert [type(c) for c in components] == [At, Reply, Plain]
+        assert components[0].qq == "bot"
+        assert components[1].message_str == "机器人的引用回复"
+        assert event.message_str == "@other\u2005你也看看"
+    finally:
+        await adapter.terminate()
+
+
+async def test_group_quote_of_bot_image_without_mention_delivers_image_with_at(serve, tmp_path):
+    import asyncio
+
+    from astrbot.api.message_components import At, Image, Plain, Reply
+
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="这张图什么意思？",
+        mentions={"state": "known", "self": False},
+        quote={
+            "serverId": "899",
+            "senderId": "bot",
+            "type": 3,
+            "state": "embedded",
+            "embeddedImage": True,
+        },
+    )
+    adapter, queue, _, _ = await make_adapter(serve, tmp_path, msg, group_reply_mode="mention")
+    try:
+        await adapter.process_native_event(native_event(msg))
+        event = await asyncio.wait_for(queue.get(), 1)
+        components = event.get_messages()
+        assert [type(c) for c in components] == [At, Reply, Plain, Image]
+        assert components[0].qq == "bot"
+        assert event.message_str == "这张图什么意思？"
+    finally:
+        await adapter.terminate()
+
+
+@pytest.mark.parametrize("mode", ["all", "probability"])
+@pytest.mark.parametrize("quote_sender", ["bot", "other"])
+async def test_group_quoted_image_failure_reports_only_when_quoting_bot(
+    serve, tmp_path, mode, quote_sender
+):
+    import asyncio
+
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="图里是什么？",
+        mentions={"state": "known", "self": False},
+        quote={
+            "serverId": "899",
+            "senderId": quote_sender,
+            "type": 3,
+            "state": "embedded",
+            "embeddedImage": True,
+        },
+    )
+
+    async def failing_media_serve(default_handler):
+        async def handler(req):
+            if req.path.endswith("/media"):
+                return web.json_response({"error": {"code": "image_size_limit"}}, status=413)
+            return await default_handler(req)
+
+        return await serve(handler)
+
+    adapter, queue, _, sent = await make_adapter(
+        failing_media_serve, tmp_path, msg, group_reply_mode=mode
+    )
+    try:
+        await adapter.process_native_event(native_event(msg))
+        await asyncio.gather(*list(adapter._media_tasks))
+        if quote_sender == "bot":
+            assert queue.empty()
+            assert [payload["text"] for _, payload in sent] == ["图片太大，暂时无法处理。"]
+        else:
+            assert sent == []
+            assert not queue.empty()
+    finally:
+        await adapter.terminate()
+
+
+@pytest.mark.parametrize("mode", ["mention", "probability", "all"])
+@pytest.mark.parametrize(
+    "mentions",
+    [
+        {"state": "known", "self": False, "all": False, "userIds": ["other"]},
+        {"state": "known", "self": False, "all": True, "userIds": []},
+        {"state": "unknown", "self": False},
+        None,
+    ],
+)
+async def test_group_quote_of_bot_with_other_all_or_unknown_mentions_is_not_addressed(
+    serve, tmp_path, mode, mentions
+):
+    import asyncio
+
+    from astrbot.api.message_components import At, Reply
+
+    quote = {
+        "serverId": "899",
+        "senderId": "bot",
+        "type": 3 if mode == "all" else 1,
+        "state": "embedded",
+        **({"embeddedImage": True} if mode == "all" else {"embeddedText": "机器人之前的话"}),
+    }
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="你怎么看？",
+        mentions=mentions,
+        quote=quote,
+    )
+
+    async def failing_media_serve(default_handler):
+        async def handler(req):
+            if req.path.endswith("/media"):
+                return web.json_response({"error": {"code": "image_size_limit"}}, status=413)
+            return await default_handler(req)
+
+        return await serve(handler)
+
+    adapter, queue, _, sent = await make_adapter(
+        failing_media_serve if mode == "all" else serve, tmp_path, msg, group_reply_mode=mode
+    )
+    try:
+        await adapter.process_native_event(native_event(msg))
+        await asyncio.gather(*list(adapter._media_tasks))
+        if mode == "mention":
+            assert queue.empty()
+        elif mode == "probability":
+            event = queue.get_nowait()
+            assert not any(isinstance(c, At) for c in event.get_messages())
+            reply = next(c for c in event.get_messages() if isinstance(c, Reply))
+            assert reply.sender_id == ""
+            assert event.message_obj.raw_message["quote"]["senderId"] == "bot"
+        else:
+            assert sent == []
+            assert not queue.empty()
+    finally:
+        await adapter.terminate()
+
+
+async def test_group_quote_of_bot_mentioning_both_bot_and_other_is_addressed(serve, tmp_path):
+    from astrbot.api.message_components import At, Plain, Reply
+
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="@bot\u2005@other\u2005一起看下",
+        mentions={"state": "known", "self": True, "all": False, "userIds": ["bot", "other"]},
+        quote={
+            "serverId": "899",
+            "senderId": "bot",
+            "type": 1,
+            "state": "embedded",
+            "embeddedText": "机器人之前的话",
+        },
+    )
+    adapter, queue, _, _ = await make_adapter(serve, tmp_path, msg, group_reply_mode="mention")
+    try:
+        await adapter.process_native_event(native_event(msg))
+        event = queue.get_nowait()
+        components = event.get_messages()
+        assert [type(c) for c in components] == [At, Reply, Plain]
+        assert components[0].qq == "bot"
+        assert event.message_str == "一起看下"
+        assert event.message_obj.raw_message["body"] == "@bot\u2005@other\u2005一起看下"
+    finally:
+        await adapter.terminate()

@@ -613,3 +613,84 @@ async def test_reloaded_event_class_preserves_visibility(serve, tmp_path, monkey
     finally:
         await adapter.terminate()
 
+
+@pytest.mark.parametrize(
+    "mode,quote_sender,mentions,expected",
+    [
+        (
+            "mention",
+            "bot",
+            {"state": "known", "self": False, "all": False, "userIds": []},
+            GROUP_ALL | {"wechat_start_group_note", "wechat_group_note_stats"},
+        ),
+        (
+            "mention",
+            "bot",
+            {"state": "known", "self": False, "all": False, "userIds": ["other"]},
+            set(),
+        ),
+        (
+            "all",
+            "bot",
+            {"state": "known", "self": False, "all": False, "userIds": []},
+            GROUP_ALL | {"wechat_start_group_note", "wechat_group_note_stats"},
+        ),
+        (
+            "all",
+            "bot",
+            {"state": "known", "self": False, "all": False, "userIds": ["other"]},
+            GROUP_ALL,
+        ),
+        ("all", "other", {"state": "known", "self": False}, GROUP_ALL),
+        (
+            "probability",
+            "bot",
+            {"state": "known", "self": False, "all": False, "userIds": []},
+            GROUP_ALL | {"wechat_start_group_note", "wechat_group_note_stats"},
+        ),
+        (
+            "probability",
+            "bot",
+            {"state": "known", "self": False, "all": False, "userIds": ["other"]},
+            GROUP_ALL
+            - {"wechat_read_article", "wechat_search_attachments", "wechat_send_attachment"},
+        ),
+        (
+            "probability",
+            "other",
+            {"state": "known", "self": False},
+            GROUP_ALL
+            - {"wechat_read_article", "wechat_search_attachments", "wechat_send_attachment"},
+        ),
+        ("disabled", "bot", {"state": "known", "self": False}, set()),
+    ],
+)
+async def test_group_direct_quote_of_bot_tool_visibility(
+    serve, tmp_path, mode, quote_sender, mentions, expected
+):
+    msg = message(
+        threadId=GROUP,
+        type=49,
+        appMessageType=57,
+        body="继续",
+        mentions=mentions,
+        quote={
+            "serverId": "899",
+            "senderId": quote_sender,
+            "type": 1,
+            "state": "embedded",
+            "embeddedText": "消息",
+        },
+    )
+    initial_mode = "all" if mode in {"disabled", "mention"} else mode
+    adapter, event, _ = await tool_event(
+        serve, tmp_path, msg=msg, group_reply_mode=initial_mode, **ALL_OPTIONS
+    )
+    try:
+        if mode != initial_mode:
+            adapter.native_config = replace(adapter.native_config, group_reply_mode=mode)
+        shown = set(names(apply(event)))
+        assert shown == expected
+    finally:
+        await adapter.terminate()
+

@@ -45,6 +45,7 @@ from .event import (
     WeChatNativeEvent,
     convert_message,
     has_real_mention,
+    is_group_addressed,
     link_card_text,
     message_timestamp,
     serialize_chain,
@@ -399,8 +400,11 @@ class WeChatNativeAdapter(Platform):
         if is_direct_file:
             return ignored("direct_group_file")
         mentioned = has_real_mention(raw)
-        if mentioned and not is_link_card and isinstance(body, str):
-            stripped = re.sub(r"^(?:@[^\u2005\r\n]+\u2005[ \t]*)+", "", body)
+        addressed = is_group_addressed(raw, self.bot_self_id)
+        if addressed and not is_link_card and isinstance(body, str):
+            stripped = (
+                re.sub(r"^(?:@[^\u2005\r\n]+\u2005[ \t]*)+", "", body) if mentioned else body
+            )
             if is_summary_command(stripped):
                 return "text"
         if is_direct_voice:
@@ -412,10 +416,10 @@ class WeChatNativeAdapter(Platform):
         ):
             return (
                 "media"
-                if admit_without_mention or mentioned
+                if admit_without_mention or addressed
                 else ignored("quoted_media_without_mention")
             )
-        if admit_without_mention or mentioned:
+        if admit_without_mention or addressed:
             return link_kind if is_link_card else "text"
         return ignored("group_without_mention")
 
@@ -603,14 +607,12 @@ class WeChatNativeAdapter(Platform):
         return original
 
     async def _expand_group_forwarded_quote(self, raw: dict, wrapped: WeChatNativeEvent) -> None:
-        thread, mentions, quote = raw["threadId"], raw.get("mentions"), raw.get("quote")
+        thread, quote = raw["threadId"], raw.get("quote")
         if (
             not thread.endswith("@chatroom")
             or raw.get("type") != 49
             or raw.get("appMessageType") != 57
-            or not isinstance(mentions, dict)
-            or mentions.get("state") != "known"
-            or mentions.get("self") is not True
+            or not is_group_addressed(raw, self.bot_self_id)
             or not isinstance(quote, dict)
             or quote.get("type") != 49
             or quote.get("state") not in ("embedded", "missing", "unsupported")
@@ -757,7 +759,7 @@ class WeChatNativeAdapter(Platform):
             return False
         return (
             current.get("recall") is None
-            and (not require_mention or has_real_mention(current))
+            and (not require_mention or is_group_addressed(current, self.bot_self_id))
             and all(
                 current.get(key) == raw.get(key)
                 for key in (
@@ -832,7 +834,7 @@ class WeChatNativeAdapter(Platform):
             thread.endswith("@chatroom")
             and self.native_config.group_reply_mode in {"all", "probability"}
             and (is_quote or raw.get("type") == 3)
-            and not has_real_mention(raw)
+            and not is_group_addressed(raw, self.bot_self_id)
         )
 
         def guard() -> None:

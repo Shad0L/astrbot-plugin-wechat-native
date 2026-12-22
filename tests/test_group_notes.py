@@ -266,3 +266,34 @@ async def test_continuations_do_not_wake_even_in_all_mode(serve, tmp_path):
         assert queue.empty() and not sent
     finally:
         await adapter.terminate()
+
+
+async def test_group_note_stats_allows_direct_quote_of_bot(serve, tmp_path):
+    msg = request_message(
+        type=49,
+        appMessageType=57,
+        mentions={"state": "known", "self": False},
+        quote={
+            "serverId": "899",
+            "senderId": "bot",
+            "type": 1,
+            "state": "embedded",
+            "embeddedText": "机器人的话",
+        },
+    )
+    raw = note("note", "901", "same", ("a", "小林 2 人"))
+    adapter, event, _ = await tool_event(serve, tmp_path, msg=msg, group_reply_mode="mention")
+
+    async def handler(req):
+        if req.path.endswith("/messages/m1"):
+            return web.json_response(msg)
+        return web.json_response({"items": [raw], "nextCursor": None})
+
+    adapter.client.api_url = await serve(handler) + "/v1"
+    try:
+        plugin = object.__new__(module("main").WeChatNativePlugin)
+        value = json.loads(await plugin.wechat_group_note_stats(event, "周五聚餐"))
+        assert value["status"] == "success"
+        assert value["confirmedPeople"] == 2
+    finally:
+        await adapter.terminate()

@@ -3,7 +3,7 @@
 import re
 from urllib.parse import unquote, urlsplit
 
-from .event import has_real_mention
+from .event import is_group_addressed
 from .native_client import ArticleUnavailable, NativeAPIError
 from .tool_support import ToolError, context, encode, error_result, result
 
@@ -36,7 +36,7 @@ def article_context(event):
         or (
             ctx.thread.endswith("@chatroom")
             and ctx.adapter.native_config.group_reply_mode == "probability"
-            and not (event.is_wake or has_real_mention(raw))
+            and not (event.is_wake or is_group_addressed(raw, ctx.adapter.bot_self_id))
         )
     ):
         raise ToolError("permission_denied")

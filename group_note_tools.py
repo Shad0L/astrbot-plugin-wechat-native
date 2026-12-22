@@ -5,7 +5,7 @@ import json
 import re
 import unicodedata
 
-from .event import has_real_mention
+from .event import is_group_addressed
 from .native_client import NativeAPIError, SendError, valid_message_page
 from .tool_support import ToolError, context, encode, error_result, identity, result
 
@@ -28,7 +28,7 @@ CHINESE_DIGITS = dict(zip("一二三四五六七八九", range(1, 10), strict=Tr
 
 def group_note_context(event):
     ctx = context(event, group=True, send=True)
-    if not has_real_mention(event.message_obj.raw_message):
+    if not is_group_addressed(event.message_obj.raw_message, ctx.adapter.bot_self_id):
         raise ToolError("permission_denied")
     return ctx
 
@@ -56,7 +56,7 @@ async def _check_request(ctx):
             current.get(field) != source.get(field)
             for field in ("id", "accountId", "threadId", "senderId", "serverId", "direction")
         )
-        or not has_real_mention(current)
+        or not is_group_addressed(current, ctx.adapter.bot_self_id)
         or current.get("recall") is not None
         or ctx.event.get_extra("wechat_native_quote_invalidated")
     ):

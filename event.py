@@ -180,6 +180,31 @@ def has_real_mention(raw: dict) -> bool:
     )
 
 
+def quotes_self(raw: dict, self_id: str) -> bool:
+    quote = raw.get("quote")
+    mentions = raw.get("mentions")
+    if not (
+        raw.get("type") == 49
+        and raw.get("appMessageType") == 57
+        and isinstance(self_id, str)
+        and bool(self_id)
+        and isinstance(quote, dict)
+        and quote.get("senderId") == self_id
+        and isinstance(mentions, dict)
+        and mentions.get("state") == "known"
+        and mentions.get("all") is not True
+    ):
+        return False
+    user_ids = mentions.get("userIds")
+    if user_ids is None:
+        return True
+    return isinstance(user_ids, list) and all(uid == self_id for uid in user_ids)
+
+
+def is_group_addressed(raw: dict, self_id: str) -> bool:
+    return has_real_mention(raw) or quotes_self(raw, self_id)
+
+
 def targeted_pat_sender(raw: dict, self_id: str) -> str | None:
     summary = raw.get("summary")
     if (
@@ -287,6 +312,7 @@ def convert_message(
     if voice_bytes is not None and raw.get("type") == 34:
         text = ""  # Native voice metadata is not the user's transcript; AstrBot ASR fills it.
     mentioned = group and has_real_mention(raw)
+    quoted_self = group and quotes_self(raw, self_id)
     if mentioned:
         # WeChat terminates visible mention labels with U+2005. Keep the raw
         # body intact, and never treat an ordinary typed @name as metadata.
@@ -303,9 +329,9 @@ def convert_message(
     result.message = []
     # "all" adds a wake marker to every group message. In "probability",
     # AstrBot applies the session's wake prefixes and proactive reply settings
-    # to messages without a real mention.
+    # to messages without a real mention or direct quote of the bot.
     if group and pat_sender is None and (
-        mentioned or getattr(config, "group_reply_mode", "mention") == "all"
+        mentioned or quoted_self or getattr(config, "group_reply_mode", "mention") == "all"
     ):
         result.message.append(At(qq=self_id))
     quote = raw.get("quote")
@@ -377,10 +403,16 @@ def convert_message(
             ):
                 fallback = ""
             quoted_text = (card_text or fallback)[:16384] or quoted_text
+        reply_sender = quote.get("senderId") if isinstance(quote.get("senderId"), str) else ""
+        if group and reply_sender == self_id and not (mentioned or quoted_self):
+            # AstrBot WakingCheckStage wakes on Reply.sender_id == self_id; clear
+            # it when a group quote of the bot is directed at others/@all or has
+            # unknown mention metadata so probability mode does not auto-wake.
+            reply_sender = ""
         result.message.append(
             Reply(
                 id=quote.get("serverId") if isinstance(quote.get("serverId"), str) else "",
-                sender_id=quote.get("senderId") if isinstance(quote.get("senderId"), str) else "",
+                sender_id=reply_sender,
                 message_str=quoted_text,
                 chain=[Plain(quoted_text)],
             )
@@ -534,7 +566,7 @@ class WeChatNativeEvent(AstrMessageEvent):
             and (
                 self.get_extra("wechat_native_image_save_pending")
                 or (
-                    has_real_mention(raw)
+                    is_group_addressed(raw, self.adapter.bot_self_id)
                     and isinstance(raw.get("quote"), dict)
                     and raw["quote"].get("type") == 3
                 )

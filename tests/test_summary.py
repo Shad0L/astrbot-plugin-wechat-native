@@ -433,3 +433,41 @@ async def test_summary_sources_rechecked_at_send_boundary(serve, tmp_path):
         assert adapter.state.message_status(event.message_obj.message_id) == "no_reply"
     finally:
         await adapter.terminate()
+
+
+async def test_summary_command_accepts_direct_quote_of_bot(serve, tmp_path):
+    adapter, queue, msg, sent = await make_adapter(
+        serve,
+        tmp_path,
+        group_message(body="讨论内容"),
+        enable_group_summary=True,
+        group_reply_mode="mention",
+    )
+    context = SummaryContext(response="引用触发摘要")
+    plugin = module("main").WeChatNativePlugin(context)
+    try:
+        await adapter.process_native_event(native_event(msg))
+        command = group_message(
+            id="quote-summary",
+            serverId="901",
+            type=49,
+            appMessageType=57,
+            body="总结群聊",
+            mentions={"state": "known", "self": False},
+            quote={
+                "serverId": "899",
+                "senderId": "bot",
+                "type": 1,
+                "state": "embedded",
+                "embeddedText": "机器人的话",
+            },
+        )
+        msg.update(command)
+        await adapter.process_native_event(native_event(command, "2"))
+        event = queue.get_nowait()
+        assert event.message_str == "总结群聊"
+        await deliver_summary(plugin, event)
+        assert len(sent) == 1
+        assert "引用触发摘要" in sent[0][1]["text"]
+    finally:
+        await adapter.terminate()

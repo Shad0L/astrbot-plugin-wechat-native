@@ -26,7 +26,12 @@ from .contact_card_tools import (
     is_self_card_request,
     run_card,
 )
-from .event import PDF_CONTEXT_MARKER, WeChatNativeEvent, pdf_context_text
+from .event import (
+    PDF_CONTEXT_MARKER,
+    WeChatNativeEvent,
+    is_group_addressed,
+    pdf_context_text,
+)
 from .favorite_notes import (
     FAVORITE_NOTE_TOOLS,
     GET_FAVORITE_NOTE,
@@ -1121,12 +1126,8 @@ class WeChatNativePlugin(Star):
         """在 Native 群内真正 @机器人，生成近期群聊摘要。"""
         if not isinstance(event, WeChatNativeEvent) or not event.get_group_id():
             return
-        mentions = event.message_obj.raw_message.get("mentions")
-        if not (
-            isinstance(mentions, dict)
-            and mentions.get("state") == "known"
-            and mentions.get("self") is True
-        ):
+        raw = event.message_obj.raw_message
+        if not isinstance(raw, dict) or not is_group_addressed(raw, event.adapter.bot_self_id):
             return
         text = await self._generate_group_summary(event)
         if not event.is_stopped():

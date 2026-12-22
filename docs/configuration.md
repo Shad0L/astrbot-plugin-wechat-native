@@ -38,7 +38,7 @@ Native Token 需要目标账号的 **read + send + media** 权限。同机 Docke
 | `gif_sticker_compression` | `auto` | 超出表情通道限制的 GIF 如何压缩：`auto` 按源图参数直接选档，缩小画面、抽帧与减色；`conservative` 只缩小和减色、不抽帧；`none` 不压缩 |
 | `enable_stickers` | `false` | 开启原生表情读取、查找与发送及管理员私聊 `/表情包同步` 指令；视觉读取还需 `enable_media` |
 | `allowed_users` | `[]` | 私聊 senderId 白名单；空列表允许所有人，不限制群成员 |
-| `group_reply_mode` | `mention` | `mention` 要求真正 @ 机器人。`all` 会交付支持的群消息并唤醒。`probability` 显示为「由 AstrBot 判断是否回复」，支持真实 @ 和群会话生效的唤醒词与主动回复设置。`disabled` 关闭群聊 |
+| `group_reply_mode` | `mention` | `mention` 要求真正 @ 机器人，或未 @ 他人时直接引用机器人消息。`all` 会交付支持的群消息并唤醒。`probability` 显示为「由 AstrBot 判断是否回复」，支持真实 @、未 @ 他人时直接引用机器人消息，以及群会话生效的唤醒词与主动回复设置。`disabled` 关闭群聊 |
 | `group_reply_style` | `mention` | 群聊回复方式：`mention` @触发者；`quote` 引用触发消息；`plain` 直接发送 |
 | `enable_group_red_packet_reply` | `false` | 群红包自动暖场。在允许回复的群里，无需 @，同群 30 秒内最多回复一次 |
 | `allowed_groups` | `[]` | 群 threadId 白名单，通常以 `@chatroom` 结尾；空列表允许所有群 |

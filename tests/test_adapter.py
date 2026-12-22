@@ -557,6 +557,57 @@ async def test_group_probability_uses_astrbot_session_wake_prefix(
 
 
 @pytest.mark.parametrize(
+    "quote_sender,mentions,expected_wake",
+    [
+        ("bot", {"state": "known", "self": False, "all": False, "userIds": []}, True),
+        ("bot", {"state": "known", "self": False, "all": False, "userIds": ["other"]}, False),
+        ("bot", {"state": "known", "self": False, "all": True, "userIds": []}, False),
+        ("other", {"state": "known", "self": False, "all": False, "userIds": []}, False),
+    ],
+)
+async def test_group_probability_wakes_only_when_quoting_bot(
+    serve, tmp_path, quote_sender, mentions, expected_wake
+):
+    from astrbot.core.pipeline.context import PipelineContext
+    from astrbot.core.pipeline.waking_check.stage import WakingCheckStage
+
+    msg = message(
+        threadId="room@chatroom",
+        type=49,
+        appMessageType=57,
+        body="继续说说",
+        mentions=mentions,
+        quote={
+            "serverId": "899",
+            "senderId": quote_sender,
+            "type": 1,
+            "state": "embedded",
+            "embeddedText": "上一条消息",
+        },
+    )
+    adapter, queue, msg, _ = await make_adapter(
+        serve, tmp_path, msg, group_reply_mode="probability"
+    )
+    try:
+        await adapter.process_native_event(native_event(msg))
+        event = queue.get_nowait()
+
+        default_config = {"platform_settings": {}, "admins_id": [], "wake_prefix": ["/"]}
+        plugin_manager = SimpleNamespace(
+            context=SimpleNamespace(get_config=lambda umo: default_config)
+        )
+        stage = WakingCheckStage()
+        await stage.initialize(PipelineContext(default_config, plugin_manager, "default"))
+        await stage.process(event)
+
+        assert event.is_at_or_wake_command is expected_wake
+        assert event.is_stopped() is (not expected_wake)
+        assert event.message_str == "继续说说"
+    finally:
+        await adapter.terminate()
+
+
+@pytest.mark.parametrize(
     "updates,options,origin",
     [
         ({"direction": "outgoing"}, {}, "live"),
