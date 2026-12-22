@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.24 — 2026-12-22
+
+- Treat a direct quote of the bot's own message in a group chat as addressing the bot whenever `group_reply_mode` is not `disabled` and the group is allowed, provided mention metadata is known and no other member or `@all` is mentioned. Apply the same rule across group admission, AstrBot wake checks, quoted media handling, group summaries, and WeChat tool visibility.
+- Prevent `probability` mode from auto-waking via AstrBot's `Reply.sender_id` check when a group member quotes the bot while mentioning other members or `@all`, or when mention metadata is unknown.
+- Ignore `CVE-2026-137940` (`PIL.ImageMath`, unused by this plugin) in the CI `pip-audit` workflow until Pillow 13.1.0 is published on PyPI.
+
 ## 0.4.23 — 2026-12-22
 
 - Add continuous scrolling to PDF previews in the [WeChat Attachment Library](docs/features.md#微信附件库). The Dashboard loads the complete file in chunks and renders nearby pages locally with PDF.js. Previewing a PDF does not call a model.
