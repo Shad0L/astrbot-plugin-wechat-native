@@ -210,7 +210,11 @@ CONFIG_METADATA: dict[str, dict[str, object]] = {
             "不用文件时先清空此项，再填写 token；不要填写未挂载的宿主机路径。"
         ),
     },
-    "enable_private_reply": {"type": "bool", "description": "启用私聊回复"},
+    "enable_private_reply": {
+        "type": "bool",
+        "description": "启用私聊回复",
+        "hint": "默认开启。设置白名单后仅回复名单内用户。关闭后忽略私聊消息，不影响群聊回复。",
+    },
     "receive_albums": {
         "type": "bool",
         "description": "合并接收图片",
