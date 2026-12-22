@@ -1389,7 +1389,7 @@ def test_attachment_pdf_preview(page, chunk_size):
     open_view(page, [{"id": "native-1"}])
     start_check(page)
     complete(page, {"state": "connected", "wechat_online": True})
-    pdf = make_pdf(["Manual", "Keyboard", "End"])
+    pdf = make_pdf([f"Page {i}" for i in range(20)])
     page.evaluate(
         """([encoded,chunkSize]) => {
           window.actions=[];
@@ -1415,23 +1415,19 @@ def test_attachment_pdf_preview(page, chunk_size):
     show.click()
     dlg = root.locator("dialog[open]")
     canvas = dlg.locator("canvas")
-    expect(canvas).to_have_attribute("aria-label", "第 1 页，共 3 页")
-    initial = canvas.bounding_box()["width"]
-    dlg.get_by_role("button", name="放大").click()
-    page.wait_for_function(
-        "w=>document.querySelector('dialog canvas').getBoundingClientRect().width>w", arg=initial
-    )
-    dlg.get_by_role("button", name="适应宽度").click()
-    dlg.get_by_role("button", name="下一页").click()
-    expect(canvas).to_have_attribute("aria-label", "第 2 页，共 3 页")
-    number = dlg.get_by_label("页码")
-    number.fill("3")
-    number.press("Enter")
-    expect(canvas).to_have_attribute("aria-label", "第 3 页，共 3 页")
-    search = dlg.get_by_label("搜索文档")
-    search.fill("Keyboard")
-    search.press("Enter")
-    expect(canvas).to_have_attribute("aria-label", "第 2 页，共 3 页")
+    first = dlg.get_by_role("img", name="第 1 页，共 20 页", exact=True)
+    expect(first).to_be_visible()
+    expect(dlg.get_by_role("button")).to_have_count(2, timeout=500)
+    expect(dlg.locator("input")).to_have_count(0)
+    reads = page.evaluate("actions.filter(action=>action==='preview').length")
+    assert reads == (len(pdf) + chunk_size - 1) // chunk_size
+    pages = dlg.locator(".pdf-page")
+    pages.evaluate("el=>el.scrollTop=el.scrollHeight")
+    expect(dlg.get_by_role("img", name="第 20 页，共 20 页")).to_be_in_viewport()
+    expect(first).to_have_count(0)
+    pages.evaluate("el=>el.scrollTop=0")
+    expect(first).to_be_in_viewport()
+    assert page.evaluate("actions.filter(action=>action==='preview').length") == reads
     assert dlg.evaluate("el=>el.scrollWidth<=el.clientWidth")
     expect(dlg.get_by_text("生成描述草稿")).to_have_count(0)
     dlg.get_by_role("button", name="下载原件").click()
@@ -1439,8 +1435,7 @@ def test_attachment_pdf_preview(page, chunk_size):
     page.keyboard.press("Escape")
     expect(dlg).to_have_count(0)
     show.click()
-    expect(canvas).to_have_attribute("aria-label", "第 1 页，共 3 页")
-    expect(search).to_have_value("")
+    expect(first).to_be_in_viewport()
     assert page.evaluate("!actions.includes('ai_draft')")
     page.keyboard.press("Escape")
     page.evaluate("""() => {

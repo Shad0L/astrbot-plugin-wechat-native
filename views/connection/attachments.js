@@ -558,28 +558,15 @@ export function createAttachments(bridge,select) {
       const {dlg,body}=modal(a.title);
       if(a.ext==="pdf"){
         dlg.classList.add("wide","pdf-reader");
-        const progress=el("p","正在加载 PDF…","field-hint");
-        body.append(progress);
         const download=button("下载原件",()=>downloadAttachment(a),"btn btn-sm","download");
         dlg.append(group("dlg-foot",download));
-        try {
-          const {openPdf}=await import("./pdf-preview.js");
-          if(!dlg.open||!valid())return;
-          await openPdf(dlg,body,a.byte_size,async offset=>{
-            const res=await call("preview",{id:a.id,sha256:a.sha256,offset});
-            if(!dlg.open||!valid()||!res?.data)throw new Error();
-            return Uint8Array.from(atob(res.data),c=>c.charCodeAt(0));
-          });
-        } catch {
-          if(dlg.open)progress.textContent="PDF 无法预览，请下载原件。";
-        }
-        return;
       }
       async function loadPreview() {
         const progress=el("p","正在校验原件…","field-hint");
         body.replaceChildren(progress);
         const parts=[];
         try {
+          const pdf=a.ext==="pdf"?new Uint8Array(a.byte_size):null;
           for(let offset=0;offset<a.byte_size;){
             const res=await call("preview",{id:a.id,sha256:a.sha256,offset});
             if(!dlg.open||!valid())return;
@@ -587,9 +574,15 @@ export function createAttachments(bridge,select) {
             const raw=atob(res.data);
             const part=new Uint8Array(raw.length);
             for(let i=0;i<raw.length;i++)part[i]=raw.charCodeAt(i);
-            parts.push(part);
+            if(pdf)pdf.set(part,offset);
+            else parts.push(part);
             offset+=part.length;
             progress.textContent="正在加载 "+Math.round(offset/a.byte_size*100)+"%";
+          }
+          if(pdf){
+            const {openPdf}=await import("./pdf-preview.js");
+            if(dlg.open&&valid())await openPdf(dlg,body,pdf);
+            return;
           }
           if(category(a)==="chat"){
             const archive=JSON.parse(await new Blob(parts).text());
