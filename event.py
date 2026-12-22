@@ -505,13 +505,30 @@ class WeChatNativeEvent(AstrMessageEvent):
             return
         if status in {"needs_review", "failed", "partial"}:
             raise RuntimeError("此消息的回复需人工检查，禁止自动重发")
+        pending_save = self.get_extra("wechat_native_image_save_pending")
+        if (
+            pending_save
+            and not self.get_extra("wechat_native_image_save")
+            and all(isinstance(part, Plain) for part in message.chain)
+            and re.fullmatch(
+                r"我(?:来|先|这就|现在)(?:帮你)?保存(?:这张)?图片[，,]?"
+                r"(?:标题(?:设为|先用|为)[“「][^”」\n]+[”」])?[。！!]?",
+                message.get_plain_text().strip(),
+            )
+        ):
+            return
         if (
             message.type == "tool_call"
             and "wechat_save_attachment" in message.get_plain_text()
             and raw
-            and has_real_mention(raw)
-            and isinstance(raw.get("quote"), dict)
-            and raw["quote"].get("type") == 3
+            and (
+                pending_save
+                or (
+                    has_real_mention(raw)
+                    and isinstance(raw.get("quote"), dict)
+                    and raw["quote"].get("type") == 3
+                )
+            )
         ):
             return
         if self.get_extra("wechat_native_image_save"):

@@ -2080,20 +2080,21 @@ class NativeClient:
         max_bytes: int = MAX_IMAGE_BYTES,
         guard=None,
         item_id: str | None = None,
-        original_only: bool = False,
+        required_variant: str | None = None,
     ) -> bytes:
         async def load_assets():
             assets = await self._load_image_assets(
                 message_id, quoted=quoted, guard=guard, item_id=item_id
             )
-            if not original_only:
+            if required_variant is None:
                 return assets
             # Apply the same policy after transfer: Native can return a lower actualVariant.
             return [
                 asset
                 for asset in assets
-                if asset.get("variant") == "original"
-                and _effective_variant(asset) == "original"
+                if asset.get("variant") in {"original", "standard"}
+                and _effective_variant(asset) == required_variant
+                and (required_variant == "standard" or asset.get("variant") == "original")
                 and asset.get("contentType") != "image/x-wxgf"
                 and str(asset.get("format", "")).lower() != "wxgf"
             ]
@@ -2144,7 +2145,9 @@ class NativeClient:
                             and a.get("state") not in _NON_TRANSFERABLE_STATES
                         )
                         if not transfer_candidates and not quoted and item_id is None:
-                            transfer_candidates = [{"id": None, "variant": "original"}]
+                            transfer_candidates = [
+                                {"id": None, "variant": required_variant or "original"}
+                            ]
                     for candidate in transfer_candidates:
                         size = (
                             candidate.get("byteLength")
@@ -2181,7 +2184,7 @@ class NativeClient:
                                 try:
                                     job = await self.transfer_media(
                                         message_id,
-                                        candidate.get("variant") or "original",
+                                        required_variant or candidate.get("variant") or "original",
                                         asset_id=candidate["id"] if item_id is not None else None,
                                         item_id=item_id,
                                     )

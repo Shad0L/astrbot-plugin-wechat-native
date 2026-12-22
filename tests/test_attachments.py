@@ -1005,6 +1005,7 @@ async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
         "changed",
         "bad_image",
         "remote_original",
+        "private_standard",
         "downgraded_image",
         "thumbnail_only",
         "revoked",
@@ -1021,7 +1022,8 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     from test_tool_policy import apply, names
 
     group = case not in (
-        "private", "private_video", "private_image", "untitled_video", "recent", "ambiguous"
+        "private", "private_video", "private_image", "untitled_video", "recent", "ambiguous",
+        "private_standard",
     )
     thread = "team@chatroom" if group else "peer"
     from test_send_video import MP4
@@ -1108,7 +1110,7 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     reads = 0
     transferred = False
     replies = []
-    check_reply = case in ("remote_original", "thumbnail_only")
+    check_reply = case in ("remote_original", "thumbnail_only", "private_standard")
 
     async def handler(req):
         if req.path.endswith("/sends"):
@@ -1139,8 +1141,15 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             return web.json_response(original)
         nonlocal transferred
         if req.path.endswith("/messages/pic/media-transfers"):
-            if case in ("remote_original", "downgraded_image", "thumbnail_only"):
+            if case == "private_standard":
                 assert await req.json() == dict(messageId="pic", quality="original")
+                transferred = True
+                return web.json_response(
+                    {"error": {"code": "media_variant_unavailable"}}, status=409
+                )
+            if case in ("remote_original", "downgraded_image", "thumbnail_only"):
+                quality = "standard" if transferred else "original"
+                assert await req.json() == dict(messageId="pic", quality=quality)
             else:
                 assert await req.json() == dict(
                     messageId="pic", assetId="asset", quality="original"
@@ -1150,13 +1159,16 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                 dict(id="job", state="completed", accountId="a", assetId="asset", messageId="pic")
             )
         if req.path.endswith("/messages/pic/media"):
+            if case == "private_standard":
+                cached = media_asset("cached", message_id="pic", accountId="a", variant="standard")
+                return web.json_response(dict(items=[cached]))
             if case in ("remote_original", "downgraded_image", "thumbnail_only"):
                 items = [
                     media_asset(
                         "cached",
                         message_id="pic",
                         accountId="a",
-                        variant="thumbnail" if case == "thumbnail_only" else "standard",
+                        variant="standard" if case == "remote_original" else "thumbnail",
                     )
                 ]
                 if case != "thumbnail_only":
@@ -1174,8 +1186,6 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                         )
                     )
                 return web.json_response(dict(items=items))
-            if req.path.endswith("/media/cached/content"):
-                return web.Response(body=VALID_JPEG, content_type="image/jpeg")
             return web.json_response(
                 dict(
                     items=[
@@ -1195,6 +1205,9 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                     ]
                 )
             )
+        if req.path.endswith("/media/cached/content"):
+            assert transferred and case == "private_standard"
+            return web.Response(body=VALID_JPEG, content_type="image/jpeg")
         assert req.path.endswith("/media/asset/content")
         if case in ("recall", "video_recall"):
             original["recall"] = {"state": "recalled"}
@@ -1216,6 +1229,10 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
         event.role = "admin"
         assert tool in names(apply(event))
         if check_reply:
+            if case == "private_standard":
+                await plugin.scope_wechat_tools(event, apply(event))
+                await event.send(MessageChain().message("我来保存这张图片，标题设为“架构图”。"))
+                assert not replies
             status = MessageChain(type="tool_call").message("调用工具: wechat_save_attachment")
             await event.send(status)
             assert not replies
@@ -1281,6 +1298,11 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             return
         assert result["ok"], result
         item = store.get(result["attachment_id"])
+        if case == "private_standard":
+            assert "标准图" in result["message"]
+            assert store.verify(item).read_bytes() == VALID_JPEG
+            assert item["filename"] == "架构图.jpg"
+            return
         if case == "private_video":
             assert len(store.rows()) == 1
         assert item["source_sender"] == original["senderId"] and item["source_time"]
