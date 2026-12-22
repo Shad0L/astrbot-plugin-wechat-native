@@ -232,8 +232,10 @@ async def original(ctx, raw, replace):
         ]
         if any(r.get("appMessageType") in FILE_UPLOAD_NOTICE_APP_TYPES for r in candidates):
             raise ToolError("invalid_request", "upload_pending")
-        if len(candidates) == 1:
-            ref = candidates[0]
+        if len(candidates) != 1:
+            ctx.event.set_extra("wechat_native_attachment_quote_required", True)
+            raise ToolError("invalid_request", "quote_required")
+        ref = candidates[0]
     if (
         isinstance(ref, dict)
         and ref.get("type") == 49
@@ -349,6 +351,8 @@ async def mutate(plugin, ctx, store, name, v, raw):
     action = "attachment_" + name.split("_")[1]
     ad = ctx.adapter
     if action == "attachment_save":
+        if ctx.event.get_extra("wechat_native_attachment_quote_required"):
+            raise ToolError("invalid_request", "quote_required")
         v["dir_id"] = v.get("dir_id") or "inbox"
         v["title"] = (v.get("title") or "").strip()
         if not v["title"] and admin(ctx):
@@ -529,6 +533,11 @@ async def run(plugin, event, name, **v):
             out["message"] = "未能取得可用原图，未保存。请将图片作为文件发送后再引用保存。"
         if err.reason == "upload_pending":
             out["message"] = "请等待微信上传完成后重试。"
+        if err.reason == "quote_required":
+            out["message"] = (
+                "本条消息未引用原件，无法确定要保存的附件。视频必须引用原消息。"
+                "请长按原件选择「引用」，再发送保存指令。无需更换标题，请勿重试本条请求。"
+            )
         return encode(out)
     except Exception:
         return encode(

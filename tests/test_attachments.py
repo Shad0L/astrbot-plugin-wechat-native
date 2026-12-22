@@ -725,6 +725,45 @@ async def test_upload_pending(serve, tmp_path, kind, quoted):
         await ad.terminate()
 
 
+async def test_private_video_retry_requires_new_quote(serve, tmp_path):
+    import json
+
+    from aiohttp import web
+    from test_adapter import message
+    from test_history_tools import tool_event
+
+    trigger = message(body="刚刚修复了，再保存一下")
+    video = message(id="video", serverId="899", type=43, body=None)
+    ad, event, _ = await tool_event(
+        serve, tmp_path, msg=trigger, enable_attachments=True, attachments_dir=str(tmp_path)
+    )
+    lookups = 0
+
+    async def handler(req):
+        nonlocal lookups
+        if req.path.endswith("/m1"):
+            return web.json_response(trigger)
+        assert req.path.endswith("/messages")
+        lookups += 1
+        return web.json_response({"items": [video]})
+
+    try:
+        ad.client.api_url = await serve(handler)
+        event.role = "admin"
+        kv = KV()
+        for title in ("键盘", "键盘", "测试"):
+            response = await module("attachment_tools").run(
+                kv, event, "wechat_save_attachment", title=title
+            )
+            result = json.loads(response)
+            assert result["status"] == "invalid_request" and not result["retryable"]
+            assert "引用" in result["message"] and "视频" in result["message"]
+            assert "无需更换标题" in result["message"]
+        assert lookups == 1
+    finally:
+        await ad.terminate()
+
+
 def test_preview_limits(tmp_path):
     import zipfile
 
