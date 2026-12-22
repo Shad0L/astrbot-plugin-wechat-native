@@ -2082,6 +2082,8 @@ class NativeClient:
         item_id: str | None = None,
         required_variant: str | None = None,
     ) -> bytes:
+        preferred = {required_variant} if required_variant else {"original", "standard"}
+
         async def load_assets():
             assets = await self._load_image_assets(
                 message_id, quoted=quoted, guard=guard, item_id=item_id
@@ -2092,9 +2094,9 @@ class NativeClient:
             return [
                 asset
                 for asset in assets
-                if asset.get("variant") in {"original", "standard"}
+                if asset.get("variant") in _VARIANT_RANK
                 and _effective_variant(asset) == required_variant
-                and (required_variant == "standard" or asset.get("variant") == "original")
+                and _VARIANT_RANK[asset["variant"]] <= _VARIANT_RANK[required_variant]
                 and asset.get("contentType") != "image/x-wxgf"
                 and str(asset.get("format", "")).lower() != "wxgf"
             ]
@@ -2110,7 +2112,7 @@ class NativeClient:
                         a
                         for a in assets
                         if a.get("state") == "available"
-                        and _effective_variant(a) in {"original", "standard"}
+                        and _effective_variant(a) in preferred
                     ),
                     key=lambda a: _VARIANT_RANK.get(_effective_variant(a), 99),
                 )
@@ -2208,7 +2210,7 @@ class NativeClient:
                                     a
                                     for a in assets
                                     if a.get("state") == "available"
-                                    and _effective_variant(a) in {"original", "standard"}
+                                    and _effective_variant(a) in preferred
                                     and a["id"] not in tried_ids
                                 ),
                                 key=lambda a: _VARIANT_RANK.get(_effective_variant(a), 99),
@@ -2226,11 +2228,12 @@ class NativeClient:
                         except MediaError as error:
                             if error.reason in {"recalled", "missing_scope"}:
                                 raise
-                            logger.warning(
-                                "WeChat Native 高清传输失败，尝试回退：message=%s reason=%s",
-                                message_id,
-                                error.reason,
-                            )
+                            if required_variant is None:
+                                logger.warning(
+                                    "WeChat Native 高清传输失败，尝试回退：message=%s reason=%s",
+                                    message_id,
+                                    error.reason,
+                                )
                             errors.append(error)
                         break
 

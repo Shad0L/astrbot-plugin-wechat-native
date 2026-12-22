@@ -395,7 +395,7 @@ async def mutate(plugin, ctx, store, name, v, raw):
     if type(replace) is not bool:
         raise ValueError
     p = token = item = media_variant = None
-    standard_image = False
+    image_variant = None
     try:
         if replace or action == "attachment_save":
             if not ad.native_config.enable_media:
@@ -436,7 +436,7 @@ async def mutate(plugin, ctx, store, name, v, raw):
                 filename = f"{stem}.json"
                 await asyncio.to_thread(p.write_bytes, data)
             elif item["type"] == 3:
-                for variant in ("original", "standard"):
+                for variant in ("standard", "thumbnail"):
                     try:
                         data = await ad.client.fetch_image(
                             item["id"],
@@ -444,13 +444,13 @@ async def mutate(plugin, ctx, store, name, v, raw):
                             guard=guard,
                             required_variant=variant,
                         )
-                        standard_image = variant == "standard"
+                        image_variant = variant
                         break
                     except MediaError as error:
                         if error.reason in {"recalled", "missing_scope"}:
                             raise
-                        if variant == "standard":
-                            raise ToolError("not_available", "original_unavailable") from error
+                        if variant == "thumbnail":
+                            raise ToolError("not_available", "image_unavailable") from error
                 suffix = validate_image_bytes(data).split("/")[1].replace("jpeg", "jpg")
                 title = re.sub(r"(?i)\.(?:jpe?g|png|gif|webp)$", "", v["title"].strip())
                 filename = f"{title or '图片'}.{suffix}"
@@ -524,8 +524,11 @@ async def mutate(plugin, ctx, store, name, v, raw):
             ad.state.finish_action(key, "failed")
             raise
         ad.state.finish_action(key, "accepted")
-        if standard_image:
-            output.update(image_variant="standard", message="原图不可用，已保存标准图。")
+        if image_variant:
+            output["image_variant"] = image_variant
+            output["message"] = (
+                "已保存标准图。" if image_variant == "standard" else "标准图不可用，已保存缩略图。"
+            )
         return result(action, "success", **output)
     finally:
         if p:
@@ -563,8 +566,8 @@ async def run(plugin, event, name, **v):
             out["message"] = "请重新检索并确认文件版本。"
         if err.reason == "history_incomplete":
             out["message"] = "聊天记录不完整，请分段合并转发后再引用保存。"
-        if err.reason == "original_unavailable":
-            out["message"] = "原图和标准图均不可用。请将图片作为文件发送后再引用保存。"
+        if err.reason == "image_unavailable":
+            out["message"] = "标准图和缩略图均不可用。请将图片作为文件发送后再引用保存。"
         if err.reason == "upload_pending":
             out["message"] = "请等待微信上传完成后重试。"
         if err.reason == "quote_required":

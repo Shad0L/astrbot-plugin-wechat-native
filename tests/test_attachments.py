@@ -1102,7 +1102,7 @@ async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
         "normal_video",
         "changed",
         "bad_image",
-        "remote_original",
+        "remote_standard",
         "private_standard",
         "private_auto",
         "group_auto",
@@ -1110,6 +1110,8 @@ async def test_attachment_default_and_existing_binding(tmp_path, monkeypatch):
         "failed_auto",
         "downgraded_image",
         "thumbnail_only",
+        "remote_thumbnail",
+        "original_only",
         "revoked",
     ],
 )
@@ -1226,7 +1228,10 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
     reads = 0
     transferred = False
     replies = []
-    check_reply = auto or case in ("remote_original", "thumbnail_only", "private_standard")
+    qualities = []
+    check_reply = auto or case in (
+        "remote_standard", "thumbnail_only", "private_standard", "original_only"
+    )
 
     async def handler(req):
         if req.path.endswith("/sends"):
@@ -1257,15 +1262,15 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             return web.json_response(original)
         nonlocal transferred
         if req.path.endswith("/messages/pic/media-transfers"):
-            if case == "private_standard":
-                assert await req.json() == dict(messageId="pic", quality="original")
-                transferred = True
-                return web.json_response(
-                    {"error": {"code": "media_variant_unavailable"}}, status=409
-                )
-            if case in ("remote_original", "downgraded_image", "thumbnail_only"):
-                quality = "standard" if transferred else "original"
-                assert await req.json() == dict(messageId="pic", quality=quality)
+            if kind == "image":
+                quality = (await req.json())["quality"]
+                qualities.append(quality)
+                if case == "original_only" or (
+                    case in ("thumbnail_only", "remote_thumbnail") and quality == "standard"
+                ):
+                    return web.json_response(
+                        {"error": {"code": "media_variant_unavailable"}}, status=409
+                    )
             else:
                 assert await req.json() == dict(
                     messageId="pic", assetId="asset", quality="original"
@@ -1275,33 +1280,23 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                 dict(id="job", state="completed", accountId="a", assetId="asset", messageId="pic")
             )
         if req.path.endswith("/messages/pic/media"):
-            if case == "private_standard":
-                cached = media_asset("cached", message_id="pic", accountId="a", variant="standard")
-                return web.json_response(dict(items=[cached]))
-            if case in ("remote_original", "downgraded_image", "thumbnail_only"):
-                items = [
-                    media_asset(
-                        "cached",
-                        message_id="pic",
-                        accountId="a",
-                        variant="standard" if case == "remote_original" else "thumbnail",
-                    )
-                ]
-                if case != "thumbnail_only":
+            if case in ("private_standard", "thumbnail_only", "original_only"):
+                items = [media_asset("original", message_id="pic", accountId="a")]
+                if case != "original_only":
+                    variant = "standard" if case == "private_standard" else "thumbnail"
                     items.append(
-                        media_asset(
-                            "asset",
-                            message_id="pic",
-                            accountId="a",
-                            data=data,
-                            content_type=mime,
-                            state="available" if transferred else "remote",
-                            actualVariant="thumbnail"
-                            if transferred and case == "downgraded_image"
-                            else "original",
-                        )
+                        media_asset("cached", message_id="pic", accountId="a", variant=variant)
                     )
                 return web.json_response(dict(items=items))
+            if case in ("remote_standard", "downgraded_image", "remote_thumbnail"):
+                variant = "thumbnail" if case == "remote_thumbnail" else "standard"
+                asset = media_asset(
+                    "asset", message_id="pic", accountId="a", data=data, content_type=mime,
+                    variant=variant, state="available" if transferred else "remote",
+                    actualVariant="thumbnail"
+                    if transferred and case == "downgraded_image" else variant,
+                )
+                return web.json_response(dict(items=[asset]))
             return web.json_response(
                 dict(
                     items=[
@@ -1311,7 +1306,9 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                             accountId="a",
                             data=data,
                             kind=kind,
-                            variant="normal" if case == "normal_video" else "original",
+                            variant="normal" if case == "normal_video" else (
+                                "standard" if kind == "image" else "original"
+                            ),
                             state="remote"
                             if case == "transfer_video" and not transferred
                             else "available",
@@ -1321,8 +1318,11 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                     ]
                 )
             )
+        if req.path.endswith("/media/original/content"):
+            qualities.append("original")
+            return web.Response(body=VALID_JPEG, content_type="image/jpeg")
         if req.path.endswith("/media/cached/content"):
-            assert transferred and case == "private_standard"
+            assert case in ("private_standard", "thumbnail_only")
             return web.Response(body=VALID_JPEG, content_type="image/jpeg")
         assert req.path.endswith("/media/asset/content")
         if case in ("recall", "video_recall"):
@@ -1416,7 +1416,7 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                 await plugin.wechat_save_attachment(event, "重复保存")
             await event.send(status)
             await event.send(MessageChain())
-            text_reply = "图片已保存到待整理" if result["ok"] else "未能取得原图，未保存"
+            text_reply = "图片已保存到待整理" if result["ok"] else "未能取得图片，未保存"
             if result["ok"]:
                 await plugin.mark_image_save_response(event, LLMResponse(role="assistant"))
                 reply = event.plain_result(text_reply)
@@ -1424,7 +1424,7 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
                 await plugin.suppress_image_save_progress(event)
                 await event.send(event.get_result())
             else:
-                reply = event.plain_result("未能取得原图，").message("未保存")
+                reply = event.plain_result("未能取得图片，").message("未保存")
                 event.set_result(reply)
                 for part in reply.chain:
                     await event.send(reply.derive([part]))
@@ -1435,11 +1435,14 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             plugin.context.llm_generate.assert_not_awaited()
         else:
             plugin.context.llm_generate.assert_awaited_once()
-        if case in ("remote_original", "downgraded_image", "thumbnail_only"):
-            assert transferred
-        if case in ("downgraded_image", "thumbnail_only"):
+        assert "original" not in qualities
+        if case in ("remote_standard", "downgraded_image", "thumbnail_only"):
+            assert qualities == ["standard"]
+        if case in ("remote_thumbnail", "original_only"):
+            assert qualities == ["standard", "thumbnail"]
+        if case == "original_only":
             assert not result["ok"] and not store.rows()
-            assert "原图" in result["message"]
+            assert "缩略图" in result["message"]
             return
         if case in (
             "bad_video",
@@ -1457,8 +1460,11 @@ async def test_save_chat_image_or_group_file(serve, tmp_path, case):
             return
         assert result["ok"], result
         item = store.get(result["attachment_id"])
+        if case in ("downgraded_image", "thumbnail_only", "remote_thumbnail"):
+            assert result["image_variant"] == "thumbnail"
         if case == "private_standard":
-            assert "标准图" in result["message"]
+            assert not qualities and result["image_variant"] == "standard"
+        if case in ("private_standard", "thumbnail_only"):
             assert store.verify(item).read_bytes() == VALID_JPEG
             assert item["filename"] == "架构图.jpg"
             return
